@@ -10,21 +10,24 @@ pub enum Token {
     Integer(i32),
 
     // Symbols
-    Plus,        // +
-    Minus,       // -
-    Asterisk,    // *
-    Slash,       // /
-    Greater,     // >
-    Less,        // <
-    Exclamation, // !
-    Assign,      // =
-    Colon,       // :
-    Semi,        // ;
-    Arrow,       // ->
-    LParen,      // (
-    RParen,      // )
-    LBrace,      // {
-    RBrace,      // }
+    Add,    // +
+    Min,    // -
+    Mul,    // *
+    Div,    // /
+    Lt,     // <
+    Le,     // <=
+    Eq,     // ==
+    Ne,     // !=
+    Gt,     // >
+    Ge,     // >=
+    Assign, // =
+    Colon,  // :
+    Semi,   // ;
+    Arrow,  // ->
+    LParen, // (
+    RParen, // )
+    LBrace, // {
+    RBrace, // }
 
     Eof,
 }
@@ -53,23 +56,16 @@ impl Lexer {
             ')' => Token::RParen,
             '{' => Token::LBrace,
             '}' => Token::RBrace,
-            '+' => Token::Plus,
-            '*' => Token::Asterisk,
-            '/' => Token::Slash,
-            '>' => Token::Greater,
-            '<' => Token::Less,
-            '!' => Token::Exclamation,
-            '=' => Token::Assign,
+            '+' => Token::Add,
+            '*' => Token::Mul,
+            '/' => Token::Div,
             ':' => Token::Colon,
             ';' => Token::Semi,
-            '-' => {
-                if self.peek() == Some('>') {
-                    self.advance();
-                    Token::Arrow
-                } else {
-                    Token::Minus
-                }
-            }
+            '-' => self.match_next('>', Token::Arrow, Token::Min),
+            '=' => self.match_next('=', Token::Eq, Token::Assign),
+            '<' => self.match_next('=', Token::Le, Token::Lt),
+            '>' => self.match_next('=', Token::Ge, Token::Gt),
+            '!' => self.match_next('=', Token::Ne, Token::Eof), // TODO: Not operator
             c if c.is_ascii_alphabetic() || c == '_' => {
                 let mut ident = String::new();
                 ident.push(c);
@@ -130,5 +126,14 @@ impl Lexer {
             }
         }
         result
+    }
+
+    fn match_next(&mut self, expected: char, two: Token, one: Token) -> Token {
+        if self.peek() == Some(expected) {
+            self.advance();
+            two
+        } else {
+            one
+        }
     }
 }

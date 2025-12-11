@@ -72,9 +72,8 @@ impl Parser {
     }
 
     fn parse_stmt(&mut self) -> Stmt {
-        match self.peek() {
+        match self.advance() {
             Token::Let => {
-                self.advance();
                 let name = self.consume_ident();
                 self.expect(Token::Colon);
                 let ty = self.consume_ident();
@@ -84,7 +83,6 @@ impl Parser {
                 Stmt::Let { name, ty, value }
             }
             Token::Return => {
-                self.advance();
                 let expr = self.parse_expr();
                 self.expect(Token::Semi);
                 Stmt::Return(expr)
@@ -96,38 +94,16 @@ impl Parser {
     fn parse_expr(&mut self) -> Expr {
         let left = self.parse_primary();
         match self.peek() {
-            Token::Plus => self.build_binary_op(left, BinaryOp::Add, true),
-            Token::Minus => self.build_binary_op(left, BinaryOp::Sub, true),
-            Token::Asterisk => self.build_binary_op(left, BinaryOp::Mul, true),
-            Token::Slash => self.build_binary_op(left, BinaryOp::Div, true),
-            Token::Exclamation => {
-                self.advance();
-                match self.peek() {
-                    Token::Assign => self.build_binary_op(left, BinaryOp::Ne, true),
-                    _ => panic!("Unexpected token after '!': {:?}", self.peek()),
-                }
-            }
-            Token::Less => {
-                self.advance();
-                match self.peek() {
-                    Token::Assign => self.build_binary_op(left, BinaryOp::Le, true),
-                    _ => self.build_binary_op(left, BinaryOp::Lt, false),
-                }
-            }
-            Token::Greater => {
-                self.advance();
-                match self.peek() {
-                    Token::Assign => self.build_binary_op(left, BinaryOp::Ge, true),
-                    _ => self.build_binary_op(left, BinaryOp::Gt, false),
-                }
-            }
-            Token::Assign => {
-                self.advance();
-                match self.peek() {
-                    Token::Assign => self.build_binary_op(left, BinaryOp::Eq, true),
-                    _ => left,
-                }
-            }
+            Token::Add => self.build_binary_op(left, BinaryOp::Add),
+            Token::Min => self.build_binary_op(left, BinaryOp::Sub),
+            Token::Mul => self.build_binary_op(left, BinaryOp::Mul),
+            Token::Div => self.build_binary_op(left, BinaryOp::Div),
+            Token::Lt => self.build_binary_op(left, BinaryOp::Lt),
+            Token::Le => self.build_binary_op(left, BinaryOp::Le),
+            Token::Ne => self.build_binary_op(left, BinaryOp::Ne),
+            Token::Eq => self.build_binary_op(left, BinaryOp::Eq),
+            Token::Gt => self.build_binary_op(left, BinaryOp::Gt),
+            Token::Ge => self.build_binary_op(left, BinaryOp::Ge),
             _ => left,
         }
     }
@@ -140,10 +116,8 @@ impl Parser {
         }
     }
 
-    fn build_binary_op(&mut self, left: Expr, op: BinaryOp, consume: bool) -> Expr {
-        if consume {
-            self.advance();
-        }
+    fn build_binary_op(&mut self, left: Expr, op: BinaryOp) -> Expr {
+        self.advance(); // consume the operator
         let right = self.parse_primary();
         Expr::BinaryOp {
             left: Box::new(left),
