@@ -98,7 +98,6 @@ impl Generator {
                 });
                 ir::Operand::Reg(dest)
             }
-            _ => unimplemented!("Expression type not implemented"),
         }
     }
 }
