@@ -29,18 +29,21 @@ impl Parser {
         self.expect(Token::Arrow);
         let return_type = self.consume_ident();
         self.expect(Token::LBrace);
-
-        let mut body = Vec::new();
-        while *self.peek() != Token::RBrace && *self.peek() != Token::Eof {
-            body.push(self.parse_stmt());
-        }
-        self.expect(Token::RBrace);
-
+        let body = self.parse_block();
         Function {
             name,
             return_type,
-            body: Stmt::Block(body),
+            body,
         }
+    }
+
+    fn parse_block(&mut self) -> Stmt {
+        let mut stmts = Vec::new();
+        while *self.peek() != Token::RBrace && *self.peek() != Token::Eof {
+            stmts.push(self.parse_stmt());
+        }
+        self.expect(Token::RBrace);
+        Stmt::Block(stmts)
     }
 
     fn peek(&self) -> &Token {
@@ -73,6 +76,7 @@ impl Parser {
 
     fn parse_stmt(&mut self) -> Stmt {
         match self.advance() {
+            Token::LBrace => self.parse_block(),
             Token::Let => {
                 let name = self.consume_ident();
                 self.expect(Token::Colon);
@@ -86,6 +90,26 @@ impl Parser {
                 let expr = self.parse_expr();
                 self.expect(Token::Semi);
                 Stmt::Return(expr)
+            }
+            Token::If => {
+                self.expect(Token::LParen);
+                let cond = self.parse_expr();
+                self.expect(Token::RParen);
+                let then_body = Box::new(self.parse_stmt());
+                if *self.peek() == Token::Else {
+                    self.advance(); // consume 'else'
+                    Stmt::If {
+                        cond,
+                        then_body,
+                        else_body: Some(Box::new(self.parse_stmt())),
+                    }
+                } else {
+                    Stmt::If {
+                        cond,
+                        then_body,
+                        else_body: None,
+                    }
+                }
             }
             _ => panic!("Unexpected token in statement: {:?}", self.peek()),
         }

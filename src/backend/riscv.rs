@@ -77,6 +77,11 @@ impl RiscvBackend {
                     Some(Operand::Reg(r)) => vec![*r],
                     _ => vec![],
                 },
+                Instr::Branch { cond, .. } => match cond {
+                    Operand::Reg(r) => vec![*r],
+                    _ => vec![],
+                },
+                Instr::Label(_) | Instr::Jump(_) => vec![],
             })
             .map(|Reg(r)| r)
             .max()
@@ -196,6 +201,21 @@ impl RiscvBackend {
                 self.emit("  ld ra, 8(sp)");
                 self.emit("  addi sp, sp, 16");
                 self.emit("  ret");
+            }
+            Instr::Label(label) => {
+                self.emit(&format!("{}:", label));
+            }
+            Instr::Jump(label) => {
+                self.emit(&format!("  j {}", label));
+            }
+            Instr::Branch {
+                cond,
+                then_label,
+                else_label,
+            } => {
+                self.load_operand("t0", cond);
+                self.emit(&format!("  bne t0, zero, {}", then_label));
+                self.emit(&format!("  j {}", else_label));
             }
         }
     }

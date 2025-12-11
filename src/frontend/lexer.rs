@@ -3,6 +3,8 @@ pub enum Token {
     // Keywords
     Fn,
     Let,
+    If,
+    Else,
     Return,
 
     // Identifiers and literals
@@ -73,6 +75,8 @@ impl Lexer {
                 match ident.as_str() {
                     "fn" => Token::Fn,
                     "let" => Token::Let,
+                    "if" => Token::If,
+                    "else" => Token::Else,
                     "return" => Token::Return,
                     _ => Token::Ident(ident),
                 }

@@ -17,6 +17,9 @@ pub enum BinaryOp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Reg(pub usize);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Label(pub usize);
+
 #[derive(Debug, Clone)]
 pub enum Operand {
     Imm(i32),
@@ -31,6 +34,16 @@ pub enum Instr {
         lhs: Operand,
         rhs: Operand,
     },
+
+    Label(Label),
+
+    Branch {
+        cond: Operand,
+        then_label: Label,
+        else_label: Label,
+    },
+
+    Jump(Label),
 
     Alloc {
         des: Reg,
@@ -85,6 +98,12 @@ impl fmt::Display for Reg {
     }
 }
 
+impl fmt::Display for Label {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, ".L{}", self.0)
+    }
+}
+
 impl fmt::Display for Operand {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
@@ -114,6 +133,19 @@ impl fmt::Display for Instr {
             }
             Instr::Ret(None) => {
                 write!(f, "ret")
+            }
+            Instr::Label(label) => {
+                write!(f, "{}:", label)
+            }
+            Instr::Branch {
+                cond,
+                then_label,
+                else_label,
+            } => {
+                write!(f, "branch {}, {}, {}", cond, then_label, else_label)
+            }
+            Instr::Jump(label) => {
+                write!(f, "jump {}", label)
             }
         }
     }

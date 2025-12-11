@@ -5,6 +5,7 @@ use crate::ir::ir;
 
 pub struct Generator {
     reg_coueter: usize,
+    label_counter: usize,
     symbols: HashMap<String, ir::Reg>,
 }
 
@@ -12,6 +13,7 @@ impl Generator {
     pub fn new() -> Self {
         Self {
             reg_coueter: 0,
+            label_counter: 0,
             symbols: HashMap::new(),
         }
     }
@@ -48,6 +50,12 @@ impl Generator {
         reg
     }
 
+    fn new_label(&mut self) -> ir::Label {
+        let label = ir::Label(self.label_counter);
+        self.label_counter += 1;
+        label
+    }
+
     fn gen_stmt(&mut self, stmt: &ast::Stmt, output: &mut Vec<ir::Instr>) {
         match stmt {
             ast::Stmt::Let { name, value, .. } => {
@@ -67,7 +75,38 @@ impl Generator {
                 let val = self.gen_expr(expr, output);
                 output.push(ir::Instr::Ret(Some(val)));
             }
-            _ => unimplemented!("Statement type not implemented"),
+            ast::Stmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                let cond_val = self.gen_expr(cond, output);
+                let then_label = self.new_label();
+                let else_label = self.new_label();
+                let end_label = self.new_label();
+                self.reg_coueter += 1;
+
+                output.push(ir::Instr::Branch {
+                    cond: cond_val,
+                    then_label,
+                    else_label,
+                });
+
+                output.push(ir::Instr::Label(then_label));
+                self.gen_stmt(then_body, output);
+                output.push(ir::Instr::Jump(end_label));
+
+                output.push(ir::Instr::Label(else_label));
+                if let Some(else_stmt) = else_body {
+                    self.gen_stmt(else_stmt, output);
+                }
+                output.push(ir::Instr::Label(end_label));
+            }
+            ast::Stmt::Block(stmts) => {
+                for s in stmts {
+                    self.gen_stmt(s, output);
+                }
+            }
         }
     }
 

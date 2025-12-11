@@ -18,6 +18,11 @@ pub enum Stmt {
         ty: String,
         value: Expr,
     },
+    If {
+        cond: Expr,
+        then_body: Box<Stmt>,
+        else_body: Option<Box<Stmt>>,
+    },
     Return(Expr),
     Block(Vec<Stmt>),
 }
