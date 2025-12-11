@@ -10,18 +10,21 @@ pub enum Token {
     Integer(i32),
 
     // Symbols
-    Plus,     // +
-    Minus,    // -
-    Asterisk, // *
-    Slash,    // /
-    Assign,   // =
-    Colon,    // :
-    Semi,     // ;
-    Arrow,    // ->
-    LParen,   // (
-    RParen,   // )
-    LBrace,   // {
-    RBrace,   // }
+    Plus,        // +
+    Minus,       // -
+    Asterisk,    // *
+    Slash,       // /
+    Greater,     // >
+    Less,        // <
+    Exclamation, // !
+    Assign,      // =
+    Colon,       // :
+    Semi,        // ;
+    Arrow,       // ->
+    LParen,      // (
+    RParen,      // )
+    LBrace,      // {
+    RBrace,      // }
 
     Eof,
 }
@@ -53,6 +56,9 @@ impl Lexer {
             '+' => Token::Plus,
             '*' => Token::Asterisk,
             '/' => Token::Slash,
+            '>' => Token::Greater,
+            '<' => Token::Less,
+            '!' => Token::Exclamation,
             '=' => Token::Assign,
             ':' => Token::Colon,
             ';' => Token::Semi,

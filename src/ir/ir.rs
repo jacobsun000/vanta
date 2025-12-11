@@ -6,6 +6,12 @@ pub enum BinaryOp {
     Sub,
     Mul,
     Div,
+    Lt,
+    Le,
+    Ne,
+    Eq,
+    Gt,
+    Ge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -62,6 +68,12 @@ impl fmt::Display for BinaryOp {
             BinaryOp::Sub => "sub",
             BinaryOp::Mul => "mul",
             BinaryOp::Div => "div",
+            BinaryOp::Lt => "lt",
+            BinaryOp::Le => "le",
+            BinaryOp::Ne => "ne",
+            BinaryOp::Eq => "eq",
+            BinaryOp::Gt => "gt",
+            BinaryOp::Ge => "ge",
         };
         write!(f, "{}", op_str)
     }

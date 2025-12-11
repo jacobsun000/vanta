@@ -148,6 +148,26 @@ impl RiscvBackend {
                     BinaryOp::Sub => self.emit("  sub t0, t0, t1"),
                     BinaryOp::Mul => self.emit("  mul t0, t0, t1"),
                     BinaryOp::Div => self.emit("  div t0, t0, t1"),
+                    BinaryOp::Lt => self.emit("  slt t0, t0, t1"),
+                    BinaryOp::Le => {
+                        self.emit("  slt t2, t1, t0");
+                        self.emit("  xori t0, t2, 1");
+                    }
+                    BinaryOp::Eq => {
+                        self.emit("  xor t2, t0, t1");
+                        self.emit("  seqz t0, t2");
+                    }
+                    BinaryOp::Ne => {
+                        self.emit("  xor t2, t0, t1");
+                        self.emit("  snez t0, t2");
+                    }
+                    BinaryOp::Gt => {
+                        self.emit("  slt t0, t1, t0");
+                    }
+                    BinaryOp::Ge => {
+                        self.emit("  slt t2, t0, t1");
+                        self.emit("  xori t0, t2, 1");
+                    }
                 }
                 self.store_reg("t0", des);
             }
