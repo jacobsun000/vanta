@@ -4,7 +4,6 @@ use crate::frontend::ast;
 use crate::ir::ir;
 
 pub struct Generator {
-    instrs: Vec<ir::Instr>,
     reg_coueter: usize,
     symbols: HashMap<String, ir::Reg>,
 }
@@ -12,17 +11,26 @@ pub struct Generator {
 impl Generator {
     pub fn new() -> Self {
         Self {
-            instrs: Vec::new(),
             reg_coueter: 0,
             symbols: HashMap::new(),
         }
     }
 
-    pub fn gen_function(mut self, func: &ast::Function) -> ir::Function {
+    pub fn generate(&mut self, program: &ast::Program) -> ir::Program {
+        let functions = program
+            .functions
+            .iter()
+            .map(|func| self.gen_func(func))
+            .collect();
+        ir::Program { functions }
+    }
+
+    fn gen_func(&mut self, func: &ast::Function) -> ir::Function {
+        let mut output: Vec<ir::Instr> = Vec::new();
         match &func.body {
             ast::Stmt::Block(stmts) => {
                 for stmt in stmts {
-                    self.gen_stmt(stmt);
+                    self.gen_stmt(stmt, &mut output);
                 }
             }
             _ => panic!("Function body must be a block"),
@@ -30,7 +38,7 @@ impl Generator {
 
         ir::Function {
             name: func.name.clone(),
-            instrs: self.instrs,
+            instrs: output,
         }
     }
 
@@ -40,57 +48,53 @@ impl Generator {
         reg
     }
 
-    fn emit(&mut self, instr: ir::Instr) {
-        self.instrs.push(instr);
-    }
-
-    fn gen_stmt(&mut self, stmt: &ast::Stmt) {
+    fn gen_stmt(&mut self, stmt: &ast::Stmt, output: &mut Vec<ir::Instr>) {
         match stmt {
             ast::Stmt::Let { name, value, .. } => {
-                let init_val = self.gen_expr(value);
+                let init_val = self.gen_expr(value, output);
                 let addr_reg = self.new_reg();
-                self.emit(ir::Instr::Alloc {
+                output.push(ir::Instr::Alloc {
                     des: addr_reg,
                     size: 4, // TODO: Assume 4 bytes for simplicity
                 });
                 self.symbols.insert(name.clone(), addr_reg);
-                self.emit(ir::Instr::Store {
+                output.push(ir::Instr::Store {
                     src: init_val,
                     addr: addr_reg,
                 });
             }
             ast::Stmt::Return(expr) => {
-                let val = self.gen_expr(expr);
-                self.emit(ir::Instr::Ret(Some(val)));
+                let val = self.gen_expr(expr, output);
+                output.push(ir::Instr::Ret(Some(val)));
             }
             _ => unimplemented!("Statement type not implemented"),
         }
     }
 
-    fn gen_expr(&mut self, expr: &ast::Expr) -> ir::Operand {
+    fn gen_expr(&mut self, expr: &ast::Expr, output: &mut Vec<ir::Instr>) -> ir::Operand {
         match expr {
             ast::Expr::Number(n) => ir::Operand::Imm(*n),
             ast::Expr::Variable(name) => {
                 let addr_reg = *self
                     .symbols
                     .get(name)
-                    .expect(&format!("Undefined variable {}", name));
+                    .unwrap_or_else(|| panic!("Undefined variable {}", name));
                 let val_reg = self.new_reg();
-                self.emit(ir::Instr::Load {
+                output.push(ir::Instr::Load {
                     des: val_reg,
                     addr: addr_reg,
                 });
                 ir::Operand::Reg(val_reg)
             }
             ast::Expr::BinaryOp { left, op, right } => {
-                let lhs = self.gen_expr(left);
-                let rhs = self.gen_expr(right);
+                let lhs = self.gen_expr(left, output);
+                let rhs = self.gen_expr(right, output);
                 let dest = self.new_reg();
                 let operator = match op {
                     ast::BinaryOp::Add => ir::BinaryOp::Add,
                     _ => unimplemented!("Binary operator not implemented"),
                 };
-                self.emit(ir::Instr::BinaryOp {
+                output.push(ir::Instr::BinaryOp {
                     op: operator,
                     des: dest,
                     lhs,

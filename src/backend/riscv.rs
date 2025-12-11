@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::ir::ir::{BinaryOp, Function, Instr, Operand, Reg};
+use crate::ir::ir::{BinaryOp, Function, Instr, Operand, Program, Reg};
 
 pub struct RiscvBackend {
     stack_map: HashMap<Reg, i64>,
@@ -19,9 +19,12 @@ impl RiscvBackend {
         }
     }
 
-    pub fn generate(&mut self, func: &Function) -> Vec<String> {
+    pub fn generate(&mut self, program: &Program) -> Vec<String> {
         self.instructions.clear();
-        self.emit_func(func);
+        program
+            .functions
+            .iter()
+            .for_each(|func| self.emit_func(func));
         self.emit("\n\n.globl _start");
         self.emit("_start:");
         self.emit("  call main");
@@ -35,7 +38,7 @@ impl RiscvBackend {
         self.analyze_stack(func);
 
         // 1. Prologue
-        self.emit(&format!("{}:", func.name));
+        self.emit(&format!("\n\n{}:", func.name));
         self.emit("  # Prologue");
         // Save return address and old frame pointer
         self.emit("  addi sp, sp, -16");

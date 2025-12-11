@@ -53,13 +53,14 @@ fn main() {
     }
 
     // IR Generation
-    let function = ast.functions.first().unwrap();
-    let ir = Generator::new().gen_function(function);
+    let ir = Generator::new().generate(&ast);
     if args.ir {
         println!("\n--- IR ---");
-        println!("{}:", ir.name);
-        for instr in &ir.instrs {
-            println!("{}", instr);
+        for func in &ir.functions {
+            println!("{}:", func.name);
+            for instr in &func.instrs {
+                println!("{}", instr);
+            }
         }
     }
 
