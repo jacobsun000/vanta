@@ -1,5 +1,5 @@
 echo "-------- Generating assembly code --------"
-cargo run -- -o hello.s hello.ox
+RUSTFLAGS=-Awarnings cargo run --quiet -- -o hello.s hello.ox
 
 echo "-------- Generating Binary --------"
 riscv64-linux-gnu-gcc -nostdlib -static hello.s -o hello
