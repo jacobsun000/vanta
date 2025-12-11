@@ -1,6 +1,10 @@
 use clap::Parser as ClapParser;
+use std::fmt::write;
 use std::fs;
+use std::fs::File;
+use std::io::{BufWriter, Write};
 
+mod backend;
 mod frontend;
 mod ir;
 
@@ -14,18 +18,73 @@ use crate::ir::generator::Generator;
 #[command(about = "A simple compiler written in Rust", long_about = None)]
 struct Args {
     input: String,
+
+    #[arg(short, long)]
+    tokens: bool,
+
+    #[arg(short, long)]
+    ast: bool,
+
+    #[arg(short, long)]
+    ir: bool,
+
+    #[arg(short = 's', long)]
+    assembly: bool,
+
+    #[arg(short, long)]
+    output: String,
 }
 
 fn main() {
     let args = Args::parse();
     let source = fs::read_to_string(&args.input).expect("Failed to read source file");
+
+    // Tokenization
     let tokens = Lexer::new(&source).tokenize();
+    if args.tokens {
+        println!("\n--- Tokens ---");
+        println!("{:?}", tokens);
+    }
+
+    // AST Generation
     let ast = Parser::new(tokens).parse();
+    if args.ast {
+        println!("\n--- AST ---");
+        println!("{:#?}", ast);
+    }
+
+    // IR Generation
     let function = ast.functions.first().unwrap();
     let ir = Generator::new().gen_function(function);
-    println!("\n--- IR Code (Linear) ---");
-    println!("{}:", ir.name);
-    for instr in ir.instrs {
-        println!("{}", instr);
+    if args.ir {
+        println!("\n--- IR ---");
+        println!("{}:", ir.name);
+        for instr in &ir.instrs {
+            println!("{}", instr);
+        }
     }
+
+    // Assembly Generation
+    let instrs = backend::riscv::RiscvBackend::new().generate(&ir);
+    if args.assembly {
+        println!("\n--- RiscV Code ---");
+        for instr in &instrs {
+            println!("{}", instr);
+        }
+    }
+
+    // Output
+    write_lines(&args.output, instrs).expect("Failed to write assembly file");
+}
+
+fn write_lines(path: &str, lines: Vec<String>) -> std::io::Result<()> {
+    let file = File::create(path)?;
+    let mut writer = BufWriter::new(file);
+
+    for line in lines {
+        writeln!(writer, "{}", line)?;
+    }
+
+    writer.flush()?;
+    Ok(())
 }

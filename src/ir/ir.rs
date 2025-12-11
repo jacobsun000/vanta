@@ -84,7 +84,7 @@ impl fmt::Display for Instr {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Function {
     pub name: String,
     pub instrs: Vec<Instr>,
