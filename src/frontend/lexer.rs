@@ -10,15 +10,18 @@ pub enum Token {
     Integer(i32),
 
     // Symbols
-    Plus,
-    Assign,
-    Colon,
-    Semi,
-    Arrow,
-    LParen,
-    RParen,
-    LBrace,
-    RBrace,
+    Plus,     // +
+    Minus,    // -
+    Asterisk, // *
+    Slash,    // /
+    Assign,   // =
+    Colon,    // :
+    Semi,     // ;
+    Arrow,    // ->
+    LParen,   // (
+    RParen,   // )
+    LBrace,   // {
+    RBrace,   // }
 
     Eof,
 }
@@ -48,6 +51,8 @@ impl Lexer {
             '{' => Token::LBrace,
             '}' => Token::RBrace,
             '+' => Token::Plus,
+            '*' => Token::Asterisk,
+            '/' => Token::Slash,
             '=' => Token::Assign,
             ':' => Token::Colon,
             ';' => Token::Semi,
@@ -56,7 +61,7 @@ impl Lexer {
                     self.advance();
                     Token::Arrow
                 } else {
-                    panic!("Unexpected character after '-'");
+                    Token::Minus
                 }
             }
             c if c.is_ascii_alphabetic() || c == '_' => {

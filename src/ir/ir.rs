@@ -1,32 +1,20 @@
 use std::fmt;
 
+#[derive(Debug, Clone, Copy)]
+pub enum BinaryOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Reg(pub usize);
-
-impl fmt::Display for Reg {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "%{}", self.0)
-    }
-}
 
 #[derive(Debug, Clone)]
 pub enum Operand {
     Imm(i32),
     Reg(Reg),
-}
-
-impl fmt::Display for Operand {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Operand::Imm(val) => write!(f, "{}", val),
-            Operand::Reg(reg) => write!(f, "{}", reg),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum BinaryOp {
-    Add,
 }
 
 #[derive(Debug, Clone)]
@@ -56,14 +44,49 @@ pub enum Instr {
     Ret(Option<Operand>),
 }
 
+#[derive(Debug, Clone)]
+pub struct Function {
+    pub name: String,
+    pub instrs: Vec<Instr>,
+}
+
+#[derive(Debug)]
+pub struct Program {
+    pub functions: Vec<Function>,
+}
+
+impl fmt::Display for BinaryOp {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let op_str = match self {
+            BinaryOp::Add => "add",
+            BinaryOp::Sub => "sub",
+            BinaryOp::Mul => "mul",
+            BinaryOp::Div => "div",
+        };
+        write!(f, "{}", op_str)
+    }
+}
+
+impl fmt::Display for Reg {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "%{}", self.0)
+    }
+}
+
+impl fmt::Display for Operand {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Operand::Imm(val) => write!(f, "{}", val),
+            Operand::Reg(reg) => write!(f, "{}", reg),
+        }
+    }
+}
+
 impl fmt::Display for Instr {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Instr::BinaryOp { op, des, lhs, rhs } => {
-                let op_str = match op {
-                    BinaryOp::Add => "add",
-                };
-                write!(f, "{} = {} {}, {}", des, op_str, lhs, rhs)
+                write!(f, "{} = {} {}, {}", des, op, lhs, rhs)
             }
             Instr::Alloc { des, size } => {
                 write!(f, "{} = alloc {}", des, size)
@@ -82,15 +105,4 @@ impl fmt::Display for Instr {
             }
         }
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct Function {
-    pub name: String,
-    pub instrs: Vec<Instr>,
-}
-
-#[derive(Debug)]
-pub struct Program {
-    pub functions: Vec<Function>,
 }

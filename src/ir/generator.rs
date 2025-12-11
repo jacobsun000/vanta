@@ -90,12 +90,8 @@ impl Generator {
                 let lhs = self.gen_expr(left, output);
                 let rhs = self.gen_expr(right, output);
                 let dest = self.new_reg();
-                let operator = match op {
-                    ast::BinaryOp::Add => ir::BinaryOp::Add,
-                    _ => unimplemented!("Binary operator not implemented"),
-                };
                 output.push(ir::Instr::BinaryOp {
-                    op: operator,
+                    op: *op,
                     des: dest,
                     lhs,
                     rhs,

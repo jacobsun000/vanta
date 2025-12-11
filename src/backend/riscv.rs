@@ -145,6 +145,9 @@ impl RiscvBackend {
                 self.load_operand("t1", rhs);
                 match op {
                     BinaryOp::Add => self.emit("  add t0, t0, t1"),
+                    BinaryOp::Sub => self.emit("  sub t0, t0, t1"),
+                    BinaryOp::Mul => self.emit("  mul t0, t0, t1"),
+                    BinaryOp::Div => self.emit("  div t0, t0, t1"),
                 }
                 self.store_reg("t0", des);
             }

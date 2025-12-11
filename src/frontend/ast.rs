@@ -1,14 +1,4 @@
-#[derive(Debug, Clone, Copy)]
-pub enum BinaryOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Eq,
-    Ne,
-    Lt,
-    Gt,
-}
+pub use crate::ir::ir::BinaryOp;
 
 #[derive(Debug, Clone)]
 pub enum Expr {

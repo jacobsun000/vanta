@@ -1,4 +1,4 @@
-use crate::frontend::ast::*;
+use crate::frontend::ast::{BinaryOp, Expr, Function, Program, Stmt};
 use crate::frontend::lexer::Token;
 
 pub struct Parser {
@@ -94,18 +94,14 @@ impl Parser {
     }
 
     fn parse_expr(&mut self) -> Expr {
-        // TODO: Support more complex expressions
         let left = self.parse_primary();
-        if *self.peek() == Token::Plus {
-            self.advance();
-            let right = self.parse_primary();
-            return Expr::BinaryOp {
-                left: Box::new(left),
-                op: BinaryOp::Add,
-                right: Box::new(right),
-            };
+        match self.peek() {
+            Token::Plus => self.build_binary_op(left, BinaryOp::Add),
+            Token::Minus => self.build_binary_op(left, BinaryOp::Sub),
+            Token::Asterisk => self.build_binary_op(left, BinaryOp::Mul),
+            Token::Slash => self.build_binary_op(left, BinaryOp::Div),
+            _ => left,
         }
-        left
     }
 
     fn parse_primary(&mut self) -> Expr {
@@ -113,6 +109,16 @@ impl Parser {
             Token::Integer(value) => Expr::Number(*value),
             Token::Ident(name) => Expr::Variable(name.clone()),
             token => panic!("Expected expression, found {:?}", token),
+        }
+    }
+
+    fn build_binary_op(&mut self, left: Expr, op: BinaryOp) -> Expr {
+        self.advance(); // consume operator
+        let right = self.parse_primary();
+        Expr::BinaryOp {
+            left: Box::new(left),
+            op,
+            right: Box::new(right),
         }
     }
 }
