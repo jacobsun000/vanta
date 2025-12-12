@@ -1,5 +1,5 @@
 use crate::common::BinaryOp;
-use crate::frontend::ast::{Expr, Function, Program, Stmt};
+use crate::frontend::ast::{Expr, Function, Param, Program, Stmt};
 use crate::frontend::lexer::Token;
 
 pub struct Parser {
@@ -24,8 +24,8 @@ impl Parser {
         self.expect(Token::Fn);
         let name = self.consume_ident();
 
-        // TODO: Support args
         self.expect(Token::LParen);
+        let params = self.parse_params();
         self.expect(Token::RParen);
         self.expect(Token::Colon);
         let return_type = self.consume_ident();
@@ -33,6 +33,7 @@ impl Parser {
         let body = self.parse_block();
         Function {
             name,
+            params,
             return_type,
             body,
         }
@@ -49,6 +50,12 @@ impl Parser {
 
     fn peek(&self) -> &Token {
         &self.tokens[self.pos]
+    }
+
+    fn peek_n(&self, offset: usize) -> &Token {
+        self.tokens
+            .get(self.pos + offset)
+            .unwrap_or_else(|| self.tokens.last().expect("tokens should not be empty"))
     }
 
     fn advance(&mut self) -> &Token {
@@ -76,9 +83,13 @@ impl Parser {
     }
 
     fn parse_stmt(&mut self) -> Stmt {
-        match self.advance() {
-            Token::LBrace => self.parse_block(),
+        match self.peek() {
+            Token::LBrace => {
+                self.advance();
+                self.parse_block()
+            }
             Token::Let => {
+                self.advance();
                 let name = self.consume_ident();
                 self.expect(Token::Colon);
                 let ty = self.consume_ident();
@@ -88,11 +99,13 @@ impl Parser {
                 Stmt::Let { name, ty, value }
             }
             Token::Return => {
+                self.advance();
                 let expr = self.parse_expr();
                 self.expect(Token::Semi);
                 Stmt::Return(expr)
             }
             Token::If => {
+                self.advance();
                 self.expect(Token::LParen);
                 let cond = self.parse_expr();
                 self.expect(Token::RParen);
@@ -113,6 +126,7 @@ impl Parser {
                 }
             }
             Token::For => {
+                self.advance();
                 self.expect(Token::LParen);
                 let iter = self.parse_expr();
                 self.expect(Token::In);
@@ -122,6 +136,7 @@ impl Parser {
                 Stmt::For { iter, range, body }
             }
             Token::While => {
+                self.advance();
                 self.expect(Token::LParen);
                 let cond = self.parse_expr();
                 self.expect(Token::RParen);
@@ -129,67 +144,209 @@ impl Parser {
                 Stmt::While { cond, body }
             }
             Token::Break => {
+                self.advance();
                 self.expect(Token::Semi);
                 Stmt::Break
             }
             Token::Continue => {
+                self.advance();
                 self.expect(Token::Semi);
                 Stmt::Continue
             }
-            Token::Ident(name) => {
+            Token::Ident(name) if matches!(self.peek_n(1), Token::Assign) => {
                 let name = name.clone();
-                self.expect(Token::Assign);
+                self.advance(); // ident
+                self.advance(); // assign
                 let value = self.parse_expr();
                 self.expect(Token::Semi);
                 Stmt::Assign { name, value }
             }
-            _ => panic!("Unexpected token in statement: {:?}", self.peek()),
+            _ => {
+                let expr = self.parse_expr();
+                self.expect(Token::Semi);
+                Stmt::Expr(expr)
+            }
         }
     }
 
     fn parse_expr(&mut self) -> Expr {
-        let left = self.parse_primary();
-        match self.peek() {
-            Token::Add => self.build_binary_op(left, BinaryOp::Add),
-            Token::Min => self.build_binary_op(left, BinaryOp::Sub),
-            Token::Mul => self.build_binary_op(left, BinaryOp::Mul),
-            Token::Div => self.build_binary_op(left, BinaryOp::Div),
-            Token::Lt => self.build_binary_op(left, BinaryOp::Lt),
-            Token::Le => self.build_binary_op(left, BinaryOp::Le),
-            Token::Ne => self.build_binary_op(left, BinaryOp::Ne),
-            Token::Eq => self.build_binary_op(left, BinaryOp::Eq),
-            Token::Gt => self.build_binary_op(left, BinaryOp::Gt),
-            Token::Ge => self.build_binary_op(left, BinaryOp::Ge),
-            Token::Mod => self.build_binary_op(left, BinaryOp::Mod),
-            Token::DotDot => self.build_range_expr(left),
-            _ => left,
+        self.parse_range()
+    }
+
+    fn parse_range(&mut self) -> Expr {
+        let start = self.parse_comparison();
+        if *self.peek() == Token::DotDot {
+            self.advance();
+            let end = self.parse_comparison();
+            Expr::Range {
+                start: Box::new(start),
+                end: Box::new(end),
+            }
+        } else {
+            start
         }
+    }
+
+    fn parse_comparison(&mut self) -> Expr {
+        let mut expr = self.parse_term();
+        loop {
+            let op = match self.peek() {
+                Token::Lt => Some(BinaryOp::Lt),
+                Token::Le => Some(BinaryOp::Le),
+                Token::Ne => Some(BinaryOp::Ne),
+                Token::Eq => Some(BinaryOp::Eq),
+                Token::Gt => Some(BinaryOp::Gt),
+                Token::Ge => Some(BinaryOp::Ge),
+                _ => None,
+            };
+
+            if let Some(op) = op {
+                self.advance();
+                let right = self.parse_term();
+                expr = Expr::BinaryOp {
+                    left: Box::new(expr),
+                    op,
+                    right: Box::new(right),
+                };
+            } else {
+                break;
+            }
+        }
+        expr
+    }
+
+    fn parse_term(&mut self) -> Expr {
+        let mut expr = self.parse_factor();
+        loop {
+            let op = match self.peek() {
+                Token::Add => Some(BinaryOp::Add),
+                Token::Min => Some(BinaryOp::Sub),
+                _ => None,
+            };
+            if let Some(op) = op {
+                self.advance();
+                let right = self.parse_factor();
+                expr = Expr::BinaryOp {
+                    left: Box::new(expr),
+                    op,
+                    right: Box::new(right),
+                };
+            } else {
+                break;
+            }
+        }
+        expr
+    }
+
+    fn parse_factor(&mut self) -> Expr {
+        let mut expr = self.parse_unary();
+        loop {
+            let op = match self.peek() {
+                Token::Mul => Some(BinaryOp::Mul),
+                Token::Div => Some(BinaryOp::Div),
+                Token::Mod => Some(BinaryOp::Mod),
+                _ => None,
+            };
+            if let Some(op) = op {
+                self.advance();
+                let right = self.parse_unary();
+                expr = Expr::BinaryOp {
+                    left: Box::new(expr),
+                    op,
+                    right: Box::new(right),
+                };
+            } else {
+                break;
+            }
+        }
+        expr
+    }
+
+    fn parse_unary(&mut self) -> Expr {
+        match self.peek() {
+            Token::Add => {
+                self.advance();
+                self.parse_unary()
+            }
+            Token::Min => {
+                self.advance();
+                let expr = self.parse_unary();
+                Expr::BinaryOp {
+                    left: Box::new(Expr::Number(0)),
+                    op: BinaryOp::Sub,
+                    right: Box::new(expr),
+                }
+            }
+            _ => self.parse_postfix(),
+        }
+    }
+
+    fn parse_postfix(&mut self) -> Expr {
+        let mut expr = self.parse_primary();
+        while let Token::LParen = self.peek() {
+            self.advance();
+            let args = self.parse_call_args();
+            self.expect(Token::RParen);
+            let name = match expr {
+                Expr::Variable(name) => name,
+                _ => panic!("Can only call functions by name"),
+            };
+            expr = Expr::Call { name, args };
+        }
+        expr
+    }
+
+    fn parse_call_args(&mut self) -> Vec<Expr> {
+        let mut args = Vec::new();
+        if *self.peek() == Token::RParen {
+            return args;
+        }
+
+        loop {
+            args.push(self.parse_expr());
+            match self.peek() {
+                Token::Comma => {
+                    self.advance();
+                }
+                Token::RParen => break,
+                token => panic!("Expected ',' or ')', found {:?}", token),
+            }
+        }
+        args
     }
 
     fn parse_primary(&mut self) -> Expr {
         match self.advance() {
             Token::Integer(value) => Expr::Number(*value),
             Token::Ident(name) => Expr::Variable(name.clone()),
+            Token::LParen => {
+                let e = self.parse_expr();
+                self.expect(Token::RParen);
+                e
+            }
             token => panic!("Expected expression, found {:?}", token),
         }
     }
 
-    fn build_binary_op(&mut self, left: Expr, op: BinaryOp) -> Expr {
-        self.advance(); // consume the operator
-        let right = self.parse_primary();
-        Expr::BinaryOp {
-            left: Box::new(left),
-            op,
-            right: Box::new(right),
+    fn parse_params(&mut self) -> Vec<Param> {
+        let mut params = Vec::new();
+        if *self.peek() == Token::RParen {
+            return params;
         }
-    }
 
-    fn build_range_expr(&mut self, start: Expr) -> Expr {
-        self.advance();
-        let end = self.parse_primary();
-        Expr::Range {
-            start: Box::new(start),
-            end: Box::new(end),
+        loop {
+            let name = self.consume_ident();
+            self.expect(Token::Colon);
+            let ty = self.consume_ident();
+            params.push(Param { name, ty });
+            match self.peek() {
+                Token::Comma => {
+                    self.advance();
+                }
+                Token::RParen => break,
+                token => panic!("Expected ',' or ')', found {:?}", token),
+            }
         }
+        params
     }
 }

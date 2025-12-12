@@ -38,6 +38,7 @@ pub enum Token {
     RParen, // )
     LBrace, // {
     RBrace, // }
+    Comma,  // ,
 
     Eof,
 }
@@ -71,6 +72,7 @@ impl Lexer {
             '/' => Token::Div,
             ':' => Token::Colon,
             ';' => Token::Semi,
+            ',' => Token::Comma,
             '%' => Token::Mod,
             '.' => self.match_next('.', Token::DotDot, Token::Dot),
             '-' => self.match_next('>', Token::Arrow, Token::Min),

@@ -51,6 +51,16 @@ pub enum Instr {
         src: Operand,
         addr: Reg,
     },
+    Call {
+        name: String,
+        args: Vec<Operand>,
+        dst: Option<Reg>,
+    },
+
+    Param {
+        idx: usize,
+        des: Reg,
+    },
 
     Ret(Option<Operand>),
 }
@@ -103,6 +113,10 @@ impl Instr {
                 src.uses(f);
                 f(*addr);
             }
+            Instr::Call { args, .. } => {
+                args.iter().for_each(|arg| arg.uses(f));
+            }
+            Instr::Param { .. } => {}
             Instr::Ret(Some(operand)) => {
                 operand.uses(f);
             }
@@ -122,6 +136,12 @@ impl Instr {
                 f(*des);
             }
             Instr::Load { des, .. } => {
+                f(*des);
+            }
+            Instr::Call { dst: Some(dst), .. } => {
+                f(*dst);
+            }
+            Instr::Param { des, .. } => {
                 f(*des);
             }
             _ => {}
@@ -165,6 +185,19 @@ impl fmt::Display for Instr {
             Instr::Store { src, addr } => {
                 write!(f, "store {}, {}", src, addr)
             }
+            Instr::Call { name, args, dst } => {
+                let args = args
+                    .iter()
+                    .map(|a| format!("{}", a))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if let Some(des) = dst {
+                    write!(f, "{} = call {}({})", des, name, args)
+                } else {
+                    write!(f, "call {}({})", name, args)
+                }
+            }
+            Instr::Param { idx, des } => write!(f, "{} = param {}", des, idx),
             Instr::Ret(Some(operand)) => {
                 write!(f, "ret {}", operand)
             }

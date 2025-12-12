@@ -278,6 +278,53 @@ impl<'a> RiscvBackend<'a> {
                     self.asm.emit(&format!("  sw {}, 0({})", src_pr, addr_pr));
                 }
             }
+            Instr::Param { idx, des } => {
+                let src = match idx {
+                    0 => PhysReg::A0,
+                    1 => PhysReg::A1,
+                    2 => PhysReg::A2,
+                    3 => PhysReg::A3,
+                    4 => PhysReg::A4,
+                    5 => PhysReg::A5,
+                    6 => PhysReg::A6,
+                    7 => PhysReg::A7,
+                    _ => panic!("Only up to 8 function parameters supported"),
+                };
+                let des_pr = self.load_vreg_for_write(*des, s1);
+                if des_pr != src {
+                    self.asm.emit(&format!("  mv {}, {}", des_pr, src));
+                }
+                self.store_vreg(*des, des_pr);
+            }
+            Instr::Call { name, args, dst } => {
+                let arg_regs = [
+                    PhysReg::A0,
+                    PhysReg::A1,
+                    PhysReg::A2,
+                    PhysReg::A3,
+                    PhysReg::A4,
+                    PhysReg::A5,
+                    PhysReg::A6,
+                    PhysReg::A7,
+                ];
+                for (i, arg) in args.iter().enumerate() {
+                    let target = *arg_regs
+                        .get(i)
+                        .unwrap_or_else(|| panic!("Only up to 8 call arguments supported"));
+                    let loaded = self.load_operand(arg, s1);
+                    if loaded != target {
+                        self.asm.emit(&format!("  mv {}, {}", target, loaded));
+                    }
+                }
+                self.asm.emit(&format!("  call {}", name));
+                if let Some(des) = dst {
+                    let des_pr = self.load_vreg_for_write(*des, s1);
+                    if PhysReg::A0 != des_pr {
+                        self.asm.emit(&format!("  mv {}, a0", des_pr));
+                    }
+                    self.store_vreg(*des, des_pr);
+                }
+            }
             Instr::Ret(v) => {
                 if let Some(op) = v {
                     let r = self.load_operand(op, a0);

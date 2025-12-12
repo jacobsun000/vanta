@@ -32,6 +32,7 @@ impl<'a> Generator<'a> {
             loop_stack: Vec::new(),
             ir: &mut ir,
         };
+        generator.init_params(&func.params);
         match &func.body {
             ast::Stmt::Block(stmts) => {
                 for stmt in stmts {
@@ -63,8 +64,28 @@ impl<'a> Generator<'a> {
         label
     }
 
+    fn init_params(&mut self, params: &[ast::Param]) {
+        for (idx, param) in params.iter().enumerate() {
+            let src_reg = self.new_reg();
+            self.emit(ir::Instr::Param { idx, des: src_reg });
+            let addr_reg = self.new_reg();
+            self.emit(ir::Instr::Alloc {
+                des: addr_reg,
+                size: 4,
+            });
+            self.symbols.insert(param.name.clone(), addr_reg);
+            self.emit(ir::Instr::Store {
+                src: ir::Operand::Reg(src_reg),
+                addr: addr_reg,
+            });
+        }
+    }
+
     fn gen_stmt(&mut self, stmt: &ast::Stmt) {
         match stmt {
+            ast::Stmt::Expr(expr) => {
+                self.gen_expr(expr);
+            }
             ast::Stmt::Let { name, value, .. } => {
                 let init_val = self.gen_expr(value);
                 let addr_reg = self.new_reg();
@@ -247,6 +268,16 @@ impl<'a> Generator<'a> {
                 ir::Operand::Reg(des)
             }
             ast::Expr::Range { .. } => unreachable!(),
+            ast::Expr::Call { name, args } => {
+                let args = args.iter().map(|arg| self.gen_expr(arg)).collect();
+                let dst = self.new_reg(); // TODO: Support void functions
+                self.emit(ir::Instr::Call {
+                    name: name.clone(),
+                    args,
+                    dst: Some(dst),
+                });
+                ir::Operand::Reg(dst)
+            }
         }
     }
 }

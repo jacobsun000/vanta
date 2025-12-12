@@ -13,6 +13,10 @@ pub enum Expr {
         start: Box<Expr>,
         end: Box<Expr>,
     },
+    Call {
+        name: String,
+        args: Vec<Expr>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -26,6 +30,7 @@ pub enum Stmt {
         name: String,
         value: Expr,
     },
+    Expr(Expr),
     If {
         cond: Expr,
         then_body: Box<Stmt>,
@@ -46,9 +51,16 @@ pub enum Stmt {
     Block(Vec<Stmt>),
 }
 
+#[derive(Debug, Clone)]
+pub struct Param {
+    pub name: String,
+    pub ty: String,
+}
+
 #[derive(Debug)]
 pub struct Function {
     pub name: String,
+    pub params: Vec<Param>,
     pub return_type: String,
     pub body: Stmt,
 }
