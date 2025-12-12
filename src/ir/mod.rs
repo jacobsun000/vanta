@@ -66,6 +66,21 @@ pub struct Program {
     pub functions: Vec<Function>,
 }
 
+#[derive(Default)]
+pub struct IrBuilder {
+    pub ir: Vec<Instr>,
+}
+
+impl IrBuilder {
+    pub fn emit(&mut self, i: Instr) {
+        self.ir.push(i);
+    }
+
+    pub fn into_vec(self) -> Vec<Instr> {
+        self.ir
+    }
+}
+
 impl Operand {
     fn uses(&self, f: &mut impl FnMut(Reg)) {
         if let Operand::Reg(r) = self {

@@ -56,7 +56,7 @@ fn main() {
     }
 
     // IR Generation
-    let ir = Generator::default().generate(&ast);
+    let ir = Generator::generate(&ast);
     if args.ir {
         println!("\n--- IR ---");
         for func in &ir.functions {
@@ -91,4 +91,3 @@ fn write_lines(path: &str, lines: Vec<String>) -> std::io::Result<()> {
     writer.flush()?;
     Ok(())
 }
-

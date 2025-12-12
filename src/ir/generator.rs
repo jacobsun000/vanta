@@ -1,32 +1,34 @@
 use crate::common::BinaryOp;
 use crate::frontend::ast::{self};
-use crate::ir::{self};
+use crate::ir::{self, IrBuilder};
 use std::collections::HashMap;
 
-#[derive(Default)]
-pub struct Generator {
+pub struct Generator<'a> {
     // Current function context
     next_reg: usize,
     next_label: usize,
     symbols: HashMap<String, ir::Reg>,
+    ir: &'a mut IrBuilder,
 }
 
-impl Generator {
-    pub fn generate(&mut self, program: &ast::Program) -> ir::Program {
-        let functions = program
-            .functions
-            .iter()
-            .map(|func| self.gen_func(func))
-            .collect();
+impl<'a> Generator<'a> {
+    pub fn generate(program: &ast::Program) -> ir::Program {
+        let functions = program.functions.iter().map(Self::gen_func).collect();
         ir::Program { functions }
     }
 
-    fn gen_func(&mut self, func: &ast::Function) -> ir::Function {
-        let mut output: Vec<ir::Instr> = Vec::new();
+    fn gen_func(func: &ast::Function) -> ir::Function {
+        let mut ir: IrBuilder = IrBuilder::default();
+        let mut generator = Generator {
+            next_reg: 0,
+            next_label: 0,
+            symbols: HashMap::new(),
+            ir: &mut ir,
+        };
         match &func.body {
             ast::Stmt::Block(stmts) => {
                 for stmt in stmts {
-                    self.gen_stmt(stmt, &mut output);
+                    generator.gen_stmt(stmt);
                 }
             }
             _ => panic!("Function body must be a block"),
@@ -34,8 +36,12 @@ impl Generator {
 
         ir::Function {
             name: func.name.clone(),
-            instrs: output,
+            instrs: ir.into_vec(),
         }
+    }
+
+    fn emit(&mut self, instr: ir::Instr) {
+        self.ir.emit(instr);
     }
 
     fn new_reg(&mut self) -> ir::Reg {
@@ -50,62 +56,62 @@ impl Generator {
         label
     }
 
-    fn gen_stmt(&mut self, stmt: &ast::Stmt, output: &mut Vec<ir::Instr>) {
+    fn gen_stmt(&mut self, stmt: &ast::Stmt) {
         match stmt {
             ast::Stmt::Let { name, value, .. } => {
-                let init_val = self.gen_expr(value, output);
+                let init_val = self.gen_expr(value);
                 let addr_reg = self.new_reg();
-                output.push(ir::Instr::Alloc {
+                self.emit(ir::Instr::Alloc {
                     des: addr_reg,
                     size: 4, // TODO: Assume 4 bytes for simplicity
                 });
                 self.symbols.insert(name.clone(), addr_reg);
-                output.push(ir::Instr::Store {
+                self.emit(ir::Instr::Store {
                     src: init_val,
                     addr: addr_reg,
                 });
             }
             ast::Stmt::Assign { name, value } => {
-                let val = self.gen_expr(value, output);
+                let val = self.gen_expr(value);
                 let addr_reg = *self
                     .symbols
                     .get(name)
                     .unwrap_or_else(|| panic!("Undefined variable {}", name));
-                output.push(ir::Instr::Store {
+                self.emit(ir::Instr::Store {
                     src: val,
                     addr: addr_reg,
                 });
             }
             ast::Stmt::Return(expr) => {
-                let val = self.gen_expr(expr, output);
-                output.push(ir::Instr::Ret(Some(val)));
+                let val = self.gen_expr(expr);
+                self.emit(ir::Instr::Ret(Some(val)));
             }
             ast::Stmt::If {
                 cond,
                 then_body,
                 else_body,
             } => {
-                let cond_val = self.gen_expr(cond, output);
+                let cond_val = self.gen_expr(cond);
                 let then_label = self.new_label();
                 let else_label = self.new_label();
                 let end_label = self.new_label();
                 // self.next_reg += 1; // Unnecessary line from previous code?
 
-                output.push(ir::Instr::Branch {
+                self.emit(ir::Instr::Branch {
                     cond: cond_val,
                     then_label,
                     else_label,
                 });
 
-                output.push(ir::Instr::Label(then_label));
-                self.gen_stmt(then_body, output);
-                output.push(ir::Instr::Jump(end_label));
+                self.emit(ir::Instr::Label(then_label));
+                self.gen_stmt(then_body);
+                self.emit(ir::Instr::Jump(end_label));
 
-                output.push(ir::Instr::Label(else_label));
+                self.emit(ir::Instr::Label(else_label));
                 if let Some(else_stmt) = else_body {
-                    self.gen_stmt(else_stmt, output);
+                    self.gen_stmt(else_stmt);
                 }
-                output.push(ir::Instr::Label(end_label));
+                self.emit(ir::Instr::Label(end_label));
             }
             ast::Stmt::For { iter, range, body } => {
                 let start_label = self.new_label();
@@ -117,37 +123,31 @@ impl Generator {
                     unreachable!()
                 };
                 // Init iter ident
-                self.gen_stmt(
-                    &ast::Stmt::Let {
-                        name: if let ast::Expr::Variable(name) = iter {
-                            name.clone()
-                        } else {
-                            panic!("Iterator must be a variable");
-                        },
-                        ty: "i32".to_string(), // TODO: Type inference for range iter
-                        value: (**start).clone(),
+                self.gen_stmt(&ast::Stmt::Let {
+                    name: if let ast::Expr::Variable(name) = iter {
+                        name.clone()
+                    } else {
+                        panic!("Iterator must be a variable");
                     },
-                    output,
-                );
-                output.push(ir::Instr::Label(start_label));
+                    ty: "i32".to_string(), // TODO: Type inference for range iter
+                    value: (**start).clone(),
+                });
+                self.emit(ir::Instr::Label(start_label));
 
                 // Condition
-                let cond_val = self.gen_expr(
-                    &ast::Expr::BinaryOp {
-                        left: Box::new(iter.clone()),
-                        op: BinaryOp::Lt,
-                        right: end.clone(),
-                    },
-                    output,
-                );
-                output.push(ir::Instr::Branch {
+                let cond_val = self.gen_expr(&ast::Expr::BinaryOp {
+                    left: Box::new(iter.clone()),
+                    op: BinaryOp::Lt,
+                    right: end.clone(),
+                });
+                self.emit(ir::Instr::Branch {
                     cond: cond_val,
                     then_label: body_label,
                     else_label: end_label,
                 });
 
-                output.push(ir::Instr::Label(body_label));
-                self.gen_stmt(body, output);
+                self.emit(ir::Instr::Label(body_label));
+                self.gen_stmt(body);
 
                 // Increment
                 let iter_ident = if let ast::Expr::Variable(name) = iter {
@@ -155,49 +155,46 @@ impl Generator {
                 } else {
                     panic!("Iterator must be a variable");
                 };
-                self.gen_stmt(
-                    &ast::Stmt::Let {
-                        name: iter_ident,
-                        ty: "i32".to_string(), // TODO: Type inference for range iter
-                        value: ast::Expr::BinaryOp {
-                            left: Box::new(iter.clone()),
-                            op: BinaryOp::Add,
-                            right: Box::new(ast::Expr::Number(1)),
-                        },
+                self.gen_stmt(&ast::Stmt::Let {
+                    name: iter_ident,
+                    ty: "i32".to_string(), // TODO: Type inference for range iter
+                    value: ast::Expr::BinaryOp {
+                        left: Box::new(iter.clone()),
+                        op: BinaryOp::Add,
+                        right: Box::new(ast::Expr::Number(1)),
                     },
-                    output,
-                );
-                output.push(ir::Instr::Jump(start_label));
-                output.push(ir::Instr::Label(end_label));
+                });
+                self.emit(ir::Instr::Jump(start_label));
+                self.emit(ir::Instr::Label(end_label));
             }
             ast::Stmt::While { cond, body } => {
                 let start_label = self.new_label();
                 let body_label = self.new_label();
                 let end_label = self.new_label();
 
-                output.push(ir::Instr::Label(start_label));
-                let cond_val = self.gen_expr(cond, output);
-                output.push(ir::Instr::Branch {
+                self.emit(ir::Instr::Label(start_label));
+                let cond_val = self.gen_expr(cond);
+                self.emit(ir::Instr::Branch {
                     cond: cond_val,
                     then_label: body_label,
                     else_label: end_label,
                 });
 
-                output.push(ir::Instr::Label(body_label));
-                self.gen_stmt(body, output);
-                output.push(ir::Instr::Jump(start_label));
+                self.emit(ir::Instr::Label(body_label));
+                self.gen_stmt(body);
+                self.emit(ir::Instr::Jump(start_label));
 
-                output.push(ir::Instr::Label(end_label));
+                self.emit(ir::Instr::Label(end_label));
             }
             ast::Stmt::Block(stmts) => {
                 for s in stmts {
-                    self.gen_stmt(s, output);
+                    self.gen_stmt(s);
                 }
             }
         }
     }
 
-    fn gen_expr(&mut self, expr: &ast::Expr, output: &mut Vec<ir::Instr>) -> ir::Operand {
+    fn gen_expr(&mut self, expr: &ast::Expr) -> ir::Operand {
         match expr {
             ast::Expr::Number(n) => ir::Operand::Imm(*n),
             ast::Expr::Variable(name) => {
@@ -206,17 +203,17 @@ impl Generator {
                     .get(name)
                     .unwrap_or_else(|| panic!("Undefined variable {}", name));
                 let val_reg = self.new_reg();
-                output.push(ir::Instr::Load {
+                self.emit(ir::Instr::Load {
                     des: val_reg,
                     addr: addr_reg,
                 });
                 ir::Operand::Reg(val_reg)
             }
             ast::Expr::BinaryOp { left, op, right } => {
-                let lhs = self.gen_expr(left, output);
-                let rhs = self.gen_expr(right, output);
+                let lhs = self.gen_expr(left);
+                let rhs = self.gen_expr(right);
                 let des = self.new_reg();
-                output.push(ir::Instr::BinaryOp {
+                self.emit(ir::Instr::BinaryOp {
                     op: *op,
                     des,
                     lhs,
