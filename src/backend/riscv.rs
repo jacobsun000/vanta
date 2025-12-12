@@ -113,7 +113,6 @@ impl<'a> Backend for RiscvBackend<'a> {
             for instr in &func.instrs {
                 codegen.emit_instr(instr);
             }
-            codegen.emit_epilogue();
         });
 
         asm.emit("\n\n.globl _start");
@@ -285,6 +284,7 @@ impl<'a> RiscvBackend<'a> {
                         self.asm.emit(&format!("  mv a0, {}", r));
                     }
                 }
+                self.emit_epilogue();
             }
             Instr::BinaryOp { .. } => self.emit_binary_op(instr),
             Instr::Alloc { des, .. } => {
