@@ -1,3 +1,4 @@
+use crate::backend::platform::PlatformSpec;
 use crate::backend::{AsmBuilder, Backend};
 use crate::common::BinaryOp;
 use crate::ir::regalloc::{AllocResult, Location, alloc_regs};
@@ -96,15 +97,18 @@ pub const ALLOCATABLE_REGS: [PhysReg; 11] = [
 pub struct RiscvBackend<'a> {
     alloc: AllocResult<PhysReg>,
     asm: &'a mut AsmBuilder,
+    #[allow(dead_code)]
+    platform: PlatformSpec,
 }
 
 impl<'a> Backend for RiscvBackend<'a> {
-    fn generate(program: &Program) -> Vec<String> {
+    fn generate(program: &Program, platform: &PlatformSpec) -> Vec<String> {
         let mut asm = AsmBuilder::default();
         program.functions.iter().for_each(|func| {
             let mut codegen = RiscvBackend {
                 alloc: alloc_regs(&func.instrs, ALLOCATABLE_REGS.as_ref()),
                 asm: &mut asm,
+                platform: platform.clone(),
             };
 
             codegen.emit(&format!("{}:", func.name));

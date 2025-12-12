@@ -1,9 +1,11 @@
+pub mod platform;
 pub mod riscv;
 
+use crate::backend::platform::PlatformSpec;
 use crate::ir::Program;
 
 pub trait Backend {
-    fn generate(program: &Program) -> Vec<String>;
+    fn generate(program: &Program, platform: &PlatformSpec) -> Vec<String>;
 }
 
 #[derive(Default)]

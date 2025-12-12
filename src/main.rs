@@ -9,6 +9,7 @@ pub mod frontend;
 pub mod ir;
 
 use backend::Backend;
+use backend::platform::PlatformSpec;
 use backend::riscv::RiscvBackend;
 use frontend::lexer::Lexer;
 use frontend::parser::Parser;
@@ -68,7 +69,8 @@ fn main() {
     }
 
     // Assembly Generation
-    let instrs = RiscvBackend::generate(&ir);
+    let platform = PlatformSpec::riscv64();
+    let instrs = RiscvBackend::generate(&ir, &platform);
     if args.assembly {
         println!("\n--- RiscV Code ---");
         for instr in &instrs {
