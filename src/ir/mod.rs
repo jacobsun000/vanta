@@ -5,6 +5,7 @@ use crate::common::BinaryOp;
 pub mod analysis;
 pub mod generator;
 pub mod regalloc;
+pub mod typeck;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Reg(pub usize);

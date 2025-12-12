@@ -1,6 +1,8 @@
+use crate::backend::platform::PlatformSpec;
 use crate::common::BinaryOp;
+use crate::common::types::{BuiltinType, IntWidth, Signedness};
 use crate::frontend::ast::{self};
-use crate::ir::{self, IrBuilder};
+use crate::ir::{self, IrBuilder, typeck::TypeChecker};
 use std::collections::HashMap;
 
 struct LoopContext {
@@ -15,15 +17,21 @@ pub struct Generator<'a> {
     symbols: HashMap<String, ir::Reg>,
     loop_stack: Vec<LoopContext>,
     ir: &'a mut IrBuilder,
+    _platform: &'a PlatformSpec,
 }
 
 impl<'a> Generator<'a> {
-    pub fn generate(program: &ast::Program) -> ir::Program {
-        let functions = program.functions.iter().map(Self::gen_func).collect();
+    pub fn generate(program: &ast::Program, platform: &'a PlatformSpec) -> ir::Program {
+        TypeChecker::check(program, platform);
+        let functions = program
+            .functions
+            .iter()
+            .map(|f| Self::gen_func(f, platform))
+            .collect();
         ir::Program { functions }
     }
 
-    fn gen_func(func: &ast::Function) -> ir::Function {
+    fn gen_func(func: &ast::Function, platform: &'a PlatformSpec) -> ir::Function {
         let mut ir: IrBuilder = IrBuilder::default();
         let mut generator = Generator {
             next_reg: 0,
@@ -31,6 +39,7 @@ impl<'a> Generator<'a> {
             symbols: HashMap::new(),
             loop_stack: Vec::new(),
             ir: &mut ir,
+            _platform: platform,
         };
         generator.init_params(&func.params);
         match &func.body {
@@ -71,7 +80,7 @@ impl<'a> Generator<'a> {
             let addr_reg = self.new_reg();
             self.emit(ir::Instr::Alloc {
                 des: addr_reg,
-                size: 4,
+                size: param.ty.size_in_bytes(),
             });
             self.symbols.insert(param.name.clone(), addr_reg);
             self.emit(ir::Instr::Store {
@@ -86,12 +95,12 @@ impl<'a> Generator<'a> {
             ast::Stmt::Expr(expr) => {
                 self.gen_expr(expr);
             }
-            ast::Stmt::Let { name, value, .. } => {
+            ast::Stmt::Let { name, ty, value } => {
                 let init_val = self.gen_expr(value);
                 let addr_reg = self.new_reg();
                 self.emit(ir::Instr::Alloc {
                     des: addr_reg,
-                    size: 4, // TODO: Assume 4 bytes for simplicity
+                    size: ty.size_in_bytes(),
                 });
                 self.symbols.insert(name.clone(), addr_reg);
                 self.emit(ir::Instr::Store {
@@ -161,7 +170,10 @@ impl<'a> Generator<'a> {
                     } else {
                         panic!("Iterator must be a variable");
                     },
-                    ty: "i32".to_string(), // TODO: Type inference for range iter
+                    ty: BuiltinType::Int {
+                        width: IntWidth::W32,
+                        signed: Signedness::Signed,
+                    }, // TODO: Carry actual iter type
                     value: (**start).clone(),
                 });
                 self.emit(ir::Instr::Label(start_label));
@@ -189,7 +201,10 @@ impl<'a> Generator<'a> {
                 };
                 self.gen_stmt(&ast::Stmt::Let {
                     name: iter_ident,
-                    ty: "i32".to_string(), // TODO: Type inference for range iter
+                    ty: BuiltinType::Int {
+                        width: IntWidth::W32,
+                        signed: Signedness::Signed,
+                    }, // TODO: Carry actual iter type
                     value: ast::Expr::BinaryOp {
                         left: Box::new(iter.clone()),
                         op: BinaryOp::Add,

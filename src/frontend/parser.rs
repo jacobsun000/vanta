@@ -1,15 +1,22 @@
+use crate::backend::platform::PlatformSpec;
 use crate::common::BinaryOp;
+use crate::common::types::{BuiltinType, parse_builtin};
 use crate::frontend::ast::{Expr, Function, Param, Program, Stmt};
 use crate::frontend::lexer::Token;
 
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    platform: PlatformSpec,
 }
 
 impl Parser {
-    pub fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0 }
+    pub fn new(tokens: Vec<Token>, platform: PlatformSpec) -> Self {
+        Self {
+            tokens,
+            pos: 0,
+            platform,
+        }
     }
 
     pub fn parse(&mut self) -> Program {
@@ -28,7 +35,7 @@ impl Parser {
         let params = self.parse_params();
         self.expect(Token::RParen);
         self.expect(Token::Colon);
-        let return_type = self.consume_ident();
+        let return_type = self.parse_type();
         self.expect(Token::LBrace);
         let body = self.parse_block();
         Function {
@@ -92,7 +99,7 @@ impl Parser {
                 self.advance();
                 let name = self.consume_ident();
                 self.expect(Token::Colon);
-                let ty = self.consume_ident();
+                let ty = self.parse_type();
                 self.expect(Token::Assign);
                 let value = self.parse_expr();
                 self.expect(Token::Semi);
@@ -337,7 +344,7 @@ impl Parser {
         loop {
             let name = self.consume_ident();
             self.expect(Token::Colon);
-            let ty = self.consume_ident();
+            let ty = self.parse_type();
             params.push(Param { name, ty });
             match self.peek() {
                 Token::Comma => {
@@ -348,5 +355,11 @@ impl Parser {
             }
         }
         params
+    }
+
+    fn parse_type(&mut self) -> BuiltinType {
+        let name = self.consume_ident();
+        parse_builtin(&name, self.platform.word_size)
+            .unwrap_or_else(|| panic!("Unknown type '{}'", name))
     }
 }

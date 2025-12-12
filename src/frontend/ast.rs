@@ -1,4 +1,5 @@
 pub use crate::common::BinaryOp;
+pub use crate::common::types::BuiltinType;
 
 #[derive(Debug, Clone)]
 pub enum Expr {
@@ -23,7 +24,7 @@ pub enum Expr {
 pub enum Stmt {
     Let {
         name: String,
-        ty: String,
+        ty: BuiltinType,
         value: Expr,
     },
     Assign {
@@ -54,14 +55,14 @@ pub enum Stmt {
 #[derive(Debug, Clone)]
 pub struct Param {
     pub name: String,
-    pub ty: String,
+    pub ty: BuiltinType,
 }
 
 #[derive(Debug)]
 pub struct Function {
     pub name: String,
     pub params: Vec<Param>,
-    pub return_type: String,
+    pub return_type: BuiltinType,
     pub body: Stmt,
 }
 

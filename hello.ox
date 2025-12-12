@@ -1,7 +1,7 @@
-fn test(a: i32, b: i32): i32 {
+fn test(a: i8, b: i8): i8 {
     return a + b;
 }
 
-fn main(): i32 {
-  return test(2, 18);
+fn main(): i8 {
+  return test(250, 6);
 }

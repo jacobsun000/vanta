@@ -41,6 +41,7 @@ struct Args {
 fn main() {
     let args = Args::parse();
     let source = fs::read_to_string(&args.input).expect("Failed to read source file");
+    let platform = PlatformSpec::riscv64();
 
     // Tokenization
     let tokens = Lexer::new(&source).tokenize();
@@ -50,14 +51,14 @@ fn main() {
     }
 
     // AST Generation
-    let ast = Parser::new(tokens).parse();
+    let ast = Parser::new(tokens, platform.clone()).parse();
     if args.ast {
         println!("\n--- AST ---");
         println!("{:#?}", ast);
     }
 
     // IR Generation
-    let ir = Generator::generate(&ast);
+    let ir = Generator::generate(&ast, &platform);
     if args.ir {
         println!("\n--- IR ---");
         for func in &ir.functions {
@@ -69,7 +70,6 @@ fn main() {
     }
 
     // Assembly Generation
-    let platform = PlatformSpec::riscv64();
     let instrs = RiscvBackend::generate(&ir, &platform);
     if args.assembly {
         println!("\n--- RiscV Code ---");

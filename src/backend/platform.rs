@@ -102,6 +102,14 @@ impl PlatformSpec {
         );
 
         type_support.insert(
+            BuiltinType::Char,
+            TypeSupport {
+                ty: BuiltinType::Char,
+                binary_ops: [BinaryOp::Eq, BinaryOp::Ne].into_iter().collect(),
+            },
+        );
+
+        type_support.insert(
             BuiltinType::F32,
             TypeSupport {
                 ty: BuiltinType::F32,
