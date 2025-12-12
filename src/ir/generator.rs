@@ -58,27 +58,18 @@ impl Generator {
 
     fn gen_stmt(&mut self, stmt: &ast::Stmt, output: &mut Vec<ir::Instr>) {
         match stmt {
-            // ast::Stmt::Let { name, value, .. } => {
-            //     let init_val = self.gen_expr(value, output);
-            //     let addr_reg = self.new_reg();
-            //     output.push(ir::Instr::Alloc {
-            //         des: addr_reg,
-            //         size: 4, // TODO: Assume 4 bytes for simplicity
-            //     });
-            //     self.symbols.insert(name.clone(), addr_reg);
-            //     output.push(ir::Instr::Store {
-            //         src: init_val,
-            //         addr: addr_reg,
-            //     });
-            // }
             ast::Stmt::Let { name, value, .. } => {
                 let init_val = self.gen_expr(value, output);
                 let addr_reg = self.new_reg();
+                output.push(ir::Instr::Alloc {
+                    des: addr_reg,
+                    size: 4, // TODO: Assume 4 bytes for simplicity
+                });
+                self.symbols.insert(name.clone(), addr_reg);
                 output.push(ir::Instr::Store {
                     src: init_val,
                     addr: addr_reg,
                 });
-                self.symbols.insert(name.clone(), addr_reg);
             }
             ast::Stmt::Return(expr) => {
                 let val = self.gen_expr(expr, output);

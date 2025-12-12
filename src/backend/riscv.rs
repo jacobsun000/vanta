@@ -96,11 +96,12 @@ const RISCV_GP_REGS: [PhysReg; 15] = [
 
 pub enum Location {
     Reg(PhysReg),
-    Stack(i64),
+    Stack(usize), // Positive offset from SP
 }
 
 pub struct AllocResult {
     pub reg_locs: HashMap<Reg, Location>,
+    pub alloc_map: HashMap<Reg, usize>, // Map from Alloc-defined Reg to stack offset
     pub frame_size: usize,
 }
 
@@ -112,6 +113,16 @@ struct Interval {
 }
 
 fn alloc_regs(instrs: &[Instr], available: &[PhysReg]) -> AllocResult {
+    // 1. Analyze Alloc instructions to assign stack slots for variables
+    let mut alloc_map = HashMap::new();
+    let mut next_stack_offset = 0;
+    for instr in instrs {
+        if let Instr::Alloc { des, size } = instr {
+            alloc_map.insert(*des, next_stack_offset);
+            next_stack_offset += size;
+        }
+    }
+
     // Compute live ranges
     let live_ranges = compute_live_ranges(instrs);
 
@@ -130,9 +141,10 @@ fn alloc_regs(instrs: &[Instr], available: &[PhysReg]) -> AllocResult {
     intervals.sort_by_key(|iv| iv.start);
     let mut active: Vec<usize> = Vec::new(); // indices of intervals
     let mut free_regs: Vec<PhysReg> = available.to_vec();
-    let mut next_spill_offset: i64 = 0;
+
     let cmp_end =
         |a: &usize, b: &usize, intervals: &Vec<Interval>| intervals[*a].end.cmp(&intervals[*b].end);
+
     for i in 0..intervals.len() {
         let cur_start = intervals[i].start;
         // Remove expired intervals and free their registers
@@ -167,8 +179,9 @@ fn alloc_regs(instrs: &[Instr], available: &[PhysReg]) -> AllocResult {
                         _ => unreachable!(),
                     };
                     // Allocate stack slot for spilled interval
-                    next_spill_offset -= 4;
-                    intervals[spill_idx].loc = Some(Location::Stack(next_spill_offset));
+                    intervals[spill_idx].loc = Some(Location::Stack(next_stack_offset));
+                    next_stack_offset += 4; // Assume 4 byte spill slots
+
                     // Use its register for current interval
                     intervals[i].loc = Some(Location::Reg(spilled_pr));
                     // Put current interval into active
@@ -176,13 +189,13 @@ fn alloc_regs(instrs: &[Instr], available: &[PhysReg]) -> AllocResult {
                     active.push(i);
                 } else {
                     // Case 2: Current interval is shallower, spill it
-                    next_spill_offset -= 4;
-                    intervals[i].loc = Some(Location::Stack(next_spill_offset));
+                    intervals[i].loc = Some(Location::Stack(next_stack_offset));
+                    next_stack_offset += 4;
                 }
             } else {
-                // unreachable, active and free_regs are all empty
-                next_spill_offset -= 4;
-                intervals[i].loc = Some(Location::Stack(next_spill_offset));
+                // unreachable if available regs > 0, but safe fallback
+                intervals[i].loc = Some(Location::Stack(next_stack_offset));
+                next_stack_offset += 4;
             }
         }
     }
@@ -191,10 +204,16 @@ fn alloc_regs(instrs: &[Instr], available: &[PhysReg]) -> AllocResult {
     for it in intervals {
         reg_locs.insert(it.reg, it.loc.expect("every interval must have a loc"));
     }
-    let frame_size = -next_spill_offset as usize;
+    // Ensure 16-byte alignment for the frame
+    let frame_size = if next_stack_offset % 16 == 0 {
+        next_stack_offset
+    } else {
+        (next_stack_offset / 16 + 1) * 16
+    };
 
     AllocResult {
         reg_locs,
+        alloc_map,
         frame_size,
     }
 }
@@ -225,7 +244,6 @@ impl<'a> Codegen<'a> {
         asm.emit("\n\n.globl _start");
         asm.emit("_start:");
         asm.emit("  call main");
-        asm.emit("  mv a0, a0");
         asm.emit("  li a7, 93");
         asm.emit("  ecall");
         asm.into_vec()
@@ -243,7 +261,7 @@ impl<'a> Codegen<'a> {
 
     fn store_vreg(&mut self, dest: Reg, value: PhysReg) {
         match self.alloc.reg_locs.get(&dest).expect("missing vreg loc") {
-            Location::Reg(_) => {}
+            Location::Reg(_) => {} // No-op if destination is a register
             Location::Stack(off) => {
                 self.asm.emit(&format!("  sw {}, {}(sp)", value, off));
             }
@@ -267,7 +285,7 @@ impl<'a> Codegen<'a> {
     fn load_vreg_for_write(&mut self, dest: Reg, scratch: PhysReg) -> PhysReg {
         match self.alloc.reg_locs.get(&dest).expect("missing dest loc") {
             Location::Reg(pr) => *pr,
-            Location::Stack(_) => scratch,
+            Location::Stack(_) => scratch, // If dest is on stack, use scratch reg
         }
     }
 
@@ -283,14 +301,18 @@ impl<'a> Codegen<'a> {
         self.asm.emit("  sd s0, 0(sp)");
         self.asm.emit("  addi s0, sp, 16");
         // Offset stack pointer for local variables
-        self.asm
-            .emit(&format!("  addi sp, sp, -{}", self.alloc.frame_size));
+        if self.alloc.frame_size > 0 {
+            self.asm
+                .emit(&format!("  addi sp, sp, -{}", self.alloc.frame_size));
+        }
     }
 
     fn emit_epilogue(&mut self) {
         self.asm.emit("  # Epilogue");
-        self.asm
-            .emit(&format!("  addi sp, sp, {}", self.alloc.frame_size));
+        if self.alloc.frame_size > 0 {
+            self.asm
+                .emit(&format!("  addi sp, sp, {}", self.alloc.frame_size));
+        }
         self.asm.emit("  ld s0, 0(sp)");
         self.asm.emit("  ld ra, 8(sp)");
         self.asm.emit("  addi sp, sp, 16");
@@ -348,7 +370,8 @@ impl<'a> Codegen<'a> {
                 else_label,
             } => {
                 let cond = self.load_operand(cond, s1);
-                self.asm.emit(&format!("  beqz {}, {}", cond, then_label));
+                // logic: if cond != 0, goto then. else goto else.
+                self.asm.emit(&format!("  bnez {}, {}", cond, then_label));
                 self.asm.emit(&format!("  j {}", else_label));
             }
             Instr::Load { des, addr } => {
@@ -369,12 +392,15 @@ impl<'a> Codegen<'a> {
                         self.asm.emit(&format!("  mv a0, {}", r));
                     }
                 }
-                self.emit_epilogue();
             }
             Instr::BinaryOp { .. } => self.emit_binary_op(instr),
-            Instr::Alloc { .. } => {
-                panic!("Not implemented yet");
+            Instr::Alloc { des, size: _ } => {
+                let offset = *self.alloc.alloc_map.get(des).expect("alloc missing");
+                let des_pr = self.load_vreg_for_write(*des, s2);
+                self.asm.emit(&format!("  addi {}, sp, {}", des_pr, offset));
+                self.store_vreg(*des, des_pr);
             }
         }
     }
 }
+
