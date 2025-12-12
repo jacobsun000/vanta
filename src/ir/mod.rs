@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::common::BinaryOp;
+use crate::common::types::BuiltinType;
 
 pub mod analysis;
 pub mod generator;
@@ -23,6 +24,7 @@ pub enum Operand {
 pub enum Instr {
     BinaryOp {
         op: BinaryOp,
+        ty: BuiltinType,
         des: Reg,
         lhs: Operand,
         rhs: Operand,
@@ -46,21 +48,25 @@ pub enum Instr {
     Load {
         des: Reg,
         addr: Reg,
+        ty: BuiltinType,
     },
 
     Store {
         src: Operand,
         addr: Reg,
+        ty: BuiltinType,
     },
     Call {
         name: String,
         args: Vec<Operand>,
         dst: Option<Reg>,
+        ret_ty: Option<BuiltinType>,
     },
 
     Param {
         idx: usize,
         des: Reg,
+        ty: BuiltinType,
     },
 
     Ret(Option<Operand>),
@@ -110,7 +116,7 @@ impl Instr {
             Instr::Load { addr, .. } => {
                 f(*addr);
             }
-            Instr::Store { src, addr } => {
+            Instr::Store { src, addr, .. } => {
                 src.uses(f);
                 f(*addr);
             }
@@ -174,19 +180,23 @@ impl fmt::Display for Operand {
 impl fmt::Display for Instr {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Instr::BinaryOp { op, des, lhs, rhs } => {
+            Instr::BinaryOp {
+                op, des, lhs, rhs, ..
+            } => {
                 write!(f, "{} = {} {}, {}", des, op, lhs, rhs)
             }
             Instr::Alloc { des, size } => {
                 write!(f, "{} = alloc {}", des, size)
             }
-            Instr::Load { des, addr } => {
-                write!(f, "{} = load {}", des, addr)
+            Instr::Load { des, addr, ty } => {
+                write!(f, "{} = load {:?} {}", des, ty, addr)
             }
-            Instr::Store { src, addr } => {
-                write!(f, "store {}, {}", src, addr)
+            Instr::Store { src, addr, ty } => {
+                write!(f, "store {:?} {}, {}", ty, src, addr)
             }
-            Instr::Call { name, args, dst } => {
+            Instr::Call {
+                name, args, dst, ..
+            } => {
                 let args = args
                     .iter()
                     .map(|a| format!("{}", a))
@@ -198,7 +208,7 @@ impl fmt::Display for Instr {
                     write!(f, "call {}({})", name, args)
                 }
             }
-            Instr::Param { idx, des } => write!(f, "{} = param {}", des, idx),
+            Instr::Param { idx, des, .. } => write!(f, "{} = param {}", des, idx),
             Instr::Ret(Some(operand)) => {
                 write!(f, "ret {}", operand)
             }

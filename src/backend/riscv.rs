@@ -1,6 +1,7 @@
 use crate::backend::platform::PlatformSpec;
 use crate::backend::{AsmBuilder, Backend};
 use crate::common::BinaryOp;
+use crate::common::types::{BuiltinType, IntWidth, Signedness};
 use crate::ir::regalloc::{AllocResult, Location, alloc_regs};
 use crate::ir::{Instr, Operand, Program, Reg};
 
@@ -199,8 +200,14 @@ impl<'a> RiscvBackend<'a> {
     }
 
     fn emit_binary_op(&mut self, instr: &Instr) {
-        let (op, des, lhs, rhs) = match instr {
-            Instr::BinaryOp { op, des, lhs, rhs } => (op, des, lhs, rhs),
+        let (op, ty, des, lhs, rhs) = match instr {
+            Instr::BinaryOp {
+                op,
+                ty,
+                des,
+                lhs,
+                rhs,
+            } => (op, *ty, des, lhs, rhs),
             _ => unreachable!(),
         };
         let des_vr = *des;
@@ -208,22 +215,68 @@ impl<'a> RiscvBackend<'a> {
         let rhs = self.load_operand(rhs, PhysReg::T1);
         let des = self.load_vreg_for_write(*des, PhysReg::T2);
         let temp = PhysReg::T3;
+        let signed = match ty {
+            BuiltinType::Int { signed, .. } => signed,
+            BuiltinType::Bool => Signedness::Unsigned,
+            BuiltinType::Char => Signedness::Unsigned,
+            _ => panic!("Binary operations for non-integer types are not supported yet"),
+        };
         match op {
             BinaryOp::Add => self.emit(&format!("  add {}, {}, {}", des, lhs, rhs)),
             BinaryOp::Sub => self.emit(&format!("  sub {}, {}, {}", des, lhs, rhs)),
             BinaryOp::Mul => self.emit(&format!("  mul {}, {}, {}", des, lhs, rhs)),
-            BinaryOp::Div => self.emit(&format!("  div {}, {}, {}", des, lhs, rhs)),
-            BinaryOp::Mod => self.emit(&format!("  rem {}, {}, {}", des, lhs, rhs)),
-            BinaryOp::Lt => self.emit(&format!("  slt {}, {}, {}", des, lhs, rhs)),
-            BinaryOp::Gt => self.emit(&format!("  slt {}, {}, {}", des, rhs, lhs)),
-            BinaryOp::Le => {
-                self.emit(&format!("  slt {}, {}, {}", des, rhs, lhs));
-                self.emit(&format!("  xori {}, {}, 1", des, des));
-            }
-            BinaryOp::Ge => {
-                self.emit(&format!("  slt {}, {}, {}", des, lhs, rhs));
-                self.emit(&format!("  xori {}, {}, 1", des, des));
-            }
+            BinaryOp::Div => match signed {
+                crate::common::types::Signedness::Signed => {
+                    self.emit(&format!("  div {}, {}, {}", des, lhs, rhs))
+                }
+                crate::common::types::Signedness::Unsigned => {
+                    self.emit(&format!("  divu {}, {}, {}", des, lhs, rhs))
+                }
+            },
+            BinaryOp::Mod => match signed {
+                crate::common::types::Signedness::Signed => {
+                    self.emit(&format!("  rem {}, {}, {}", des, lhs, rhs))
+                }
+                crate::common::types::Signedness::Unsigned => {
+                    self.emit(&format!("  remu {}, {}, {}", des, lhs, rhs))
+                }
+            },
+            BinaryOp::Lt => match signed {
+                crate::common::types::Signedness::Signed => {
+                    self.emit(&format!("  slt {}, {}, {}", des, lhs, rhs))
+                }
+                crate::common::types::Signedness::Unsigned => {
+                    self.emit(&format!("  sltu {}, {}, {}", des, lhs, rhs))
+                }
+            },
+            BinaryOp::Gt => match signed {
+                crate::common::types::Signedness::Signed => {
+                    self.emit(&format!("  slt {}, {}, {}", des, rhs, lhs))
+                }
+                crate::common::types::Signedness::Unsigned => {
+                    self.emit(&format!("  sltu {}, {}, {}", des, rhs, lhs))
+                }
+            },
+            BinaryOp::Le => match signed {
+                crate::common::types::Signedness::Signed => {
+                    self.emit(&format!("  slt {}, {}, {}", des, rhs, lhs));
+                    self.emit(&format!("  xori {}, {}, 1", des, des));
+                }
+                crate::common::types::Signedness::Unsigned => {
+                    self.emit(&format!("  sltu {}, {}, {}", des, rhs, lhs));
+                    self.emit(&format!("  xori {}, {}, 1", des, des));
+                }
+            },
+            BinaryOp::Ge => match signed {
+                crate::common::types::Signedness::Signed => {
+                    self.emit(&format!("  slt {}, {}, {}", des, lhs, rhs));
+                    self.emit(&format!("  xori {}, {}, 1", des, des));
+                }
+                crate::common::types::Signedness::Unsigned => {
+                    self.emit(&format!("  sltu {}, {}, {}", des, lhs, rhs));
+                    self.emit(&format!("  xori {}, {}, 1", des, des));
+                }
+            },
             BinaryOp::Eq => {
                 self.emit(&format!("  sub {}, {}, {}", temp, lhs, rhs));
                 self.emit(&format!("  seqz {}, {}", des, temp));
@@ -253,7 +306,7 @@ impl<'a> RiscvBackend<'a> {
                 self.asm.emit(&format!("  bnez {}, {}", cond, then_label));
                 self.asm.emit(&format!("  j {}", else_label));
             }
-            Instr::Load { des, addr } => {
+            Instr::Load { des, addr, ty } => {
                 if self.alloc.promoted.contains(addr) {
                     let val_pr = self.load_vreg(*addr, s1);
                     let des_pr = self.load_vreg_for_write(*des, s2);
@@ -264,11 +317,26 @@ impl<'a> RiscvBackend<'a> {
                 } else {
                     let addr_pr = self.load_vreg(*addr, s1);
                     let des_pr = self.load_vreg_for_write(*des, s2);
-                    self.asm.emit(&format!("  lw {}, 0({})", des_pr, addr_pr));
+                    let inst = match ty {
+                        BuiltinType::Int { width, signed } => match (width, signed) {
+                            (IntWidth::W8, Signedness::Signed) => "lb",
+                            (IntWidth::W8, Signedness::Unsigned) => "lbu",
+                            (IntWidth::W16, Signedness::Signed) => "lh",
+                            (IntWidth::W16, Signedness::Unsigned) => "lhu",
+                            (IntWidth::W32, Signedness::Signed) => "lw",
+                            (IntWidth::W32, Signedness::Unsigned) => "lwu",
+                            (IntWidth::W64, _) => "ld",
+                        },
+                        BuiltinType::Bool => "lbu",
+                        BuiltinType::Char => "lwu",
+                        _ => panic!("Typed load for non-integer types not supported"),
+                    };
+                    self.asm
+                        .emit(&format!("  {} {}, 0({})", inst, des_pr, addr_pr));
                     self.store_vreg(*des, des_pr);
                 }
             }
-            Instr::Store { src, addr } => {
+            Instr::Store { src, addr, ty } => {
                 if self.alloc.promoted.contains(addr) {
                     let src_pr = self.load_operand(src, s1);
                     let addr_pr = self.load_vreg_for_write(*addr, s2);
@@ -279,10 +347,32 @@ impl<'a> RiscvBackend<'a> {
                 } else {
                     let src_pr = self.load_operand(src, s1);
                     let addr_pr = self.load_vreg(*addr, s2);
-                    self.asm.emit(&format!("  sw {}, 0({})", src_pr, addr_pr));
+                    let inst = match ty {
+                        BuiltinType::Int {
+                            width: IntWidth::W8,
+                            ..
+                        }
+                        | BuiltinType::Bool => "sb",
+                        BuiltinType::Int {
+                            width: IntWidth::W16,
+                            ..
+                        } => "sh",
+                        BuiltinType::Int {
+                            width: IntWidth::W32,
+                            ..
+                        }
+                        | BuiltinType::Char => "sw",
+                        BuiltinType::Int {
+                            width: IntWidth::W64,
+                            ..
+                        } => "sd",
+                        _ => panic!("Typed store for non-integer types not supported"),
+                    };
+                    self.asm
+                        .emit(&format!("  {} {}, 0({})", inst, src_pr, addr_pr));
                 }
             }
-            Instr::Param { idx, des } => {
+            Instr::Param { idx, des, .. } => {
                 let src = match idx {
                     0 => PhysReg::A0,
                     1 => PhysReg::A1,
@@ -300,7 +390,9 @@ impl<'a> RiscvBackend<'a> {
                 }
                 self.store_vreg(*des, des_pr);
             }
-            Instr::Call { name, args, dst } => {
+            Instr::Call {
+                name, args, dst, ..
+            } => {
                 let arg_regs = [
                     PhysReg::A0,
                     PhysReg::A1,

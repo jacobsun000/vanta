@@ -19,13 +19,13 @@ pub fn compute_live_ranges(instrs: &[Instr], promoted: &HashSet<Reg>) -> Vec<Liv
 
     for (i, instr) in instrs.iter().enumerate() {
         match instr {
-            Instr::Store { src, addr } if promoted.contains(addr) => {
+            Instr::Store { src, addr, .. } if promoted.contains(addr) => {
                 if let Operand::Reg(r) = src {
                     update_range(*r, i);
                 }
                 update_range(*addr, i);
             }
-            Instr::Load { des, addr } if promoted.contains(addr) => {
+            Instr::Load { des, addr, .. } if promoted.contains(addr) => {
                 update_range(*addr, i);
                 update_range(*des, i);
             }

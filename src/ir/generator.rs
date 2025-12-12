@@ -10,28 +10,51 @@ struct LoopContext {
     continue_label: ir::Label,
 }
 
+#[derive(Clone, Copy)]
+struct VarInfo {
+    addr: ir::Reg,
+    ty: BuiltinType,
+}
+
 pub struct Generator<'a> {
     // Current function context
     next_reg: usize,
     next_label: usize,
-    symbols: HashMap<String, ir::Reg>,
+    symbols: HashMap<String, VarInfo>,
     loop_stack: Vec<LoopContext>,
     ir: &'a mut IrBuilder,
     _platform: &'a PlatformSpec,
+    ret_ty: BuiltinType,
+    fn_sigs: HashMap<String, (Vec<BuiltinType>, BuiltinType)>,
 }
 
 impl<'a> Generator<'a> {
     pub fn generate(program: &ast::Program, platform: &'a PlatformSpec) -> ir::Program {
         TypeChecker::check(program, platform);
+        let fn_sigs: HashMap<String, (Vec<BuiltinType>, BuiltinType)> = program
+            .functions
+            .iter()
+            .map(|f| {
+                (
+                    f.name.clone(),
+                    (f.params.iter().map(|p| p.ty).collect(), f.return_type),
+                )
+            })
+            .collect();
+
         let functions = program
             .functions
             .iter()
-            .map(|f| Self::gen_func(f, platform))
+            .map(|f| Self::gen_func(f, platform, &fn_sigs))
             .collect();
         ir::Program { functions }
     }
 
-    fn gen_func(func: &ast::Function, platform: &'a PlatformSpec) -> ir::Function {
+    fn gen_func(
+        func: &ast::Function,
+        platform: &'a PlatformSpec,
+        fn_sigs: &HashMap<String, (Vec<BuiltinType>, BuiltinType)>,
+    ) -> ir::Function {
         let mut ir: IrBuilder = IrBuilder::default();
         let mut generator = Generator {
             next_reg: 0,
@@ -40,6 +63,8 @@ impl<'a> Generator<'a> {
             loop_stack: Vec::new(),
             ir: &mut ir,
             _platform: platform,
+            ret_ty: func.return_type,
+            fn_sigs: fn_sigs.clone(),
         };
         generator.init_params(&func.params);
         match &func.body {
@@ -76,16 +101,27 @@ impl<'a> Generator<'a> {
     fn init_params(&mut self, params: &[ast::Param]) {
         for (idx, param) in params.iter().enumerate() {
             let src_reg = self.new_reg();
-            self.emit(ir::Instr::Param { idx, des: src_reg });
+            self.emit(ir::Instr::Param {
+                idx,
+                des: src_reg,
+                ty: param.ty,
+            });
             let addr_reg = self.new_reg();
             self.emit(ir::Instr::Alloc {
                 des: addr_reg,
                 size: param.ty.size_in_bytes(),
             });
-            self.symbols.insert(param.name.clone(), addr_reg);
+            self.symbols.insert(
+                param.name.clone(),
+                VarInfo {
+                    addr: addr_reg,
+                    ty: param.ty,
+                },
+            );
             self.emit(ir::Instr::Store {
                 src: ir::Operand::Reg(src_reg),
                 addr: addr_reg,
+                ty: param.ty,
             });
         }
     }
@@ -93,34 +129,44 @@ impl<'a> Generator<'a> {
     fn gen_stmt(&mut self, stmt: &ast::Stmt) {
         match stmt {
             ast::Stmt::Expr(expr) => {
-                self.gen_expr(expr);
+                self.gen_expr(expr, None);
             }
             ast::Stmt::Let { name, ty, value } => {
-                let init_val = self.gen_expr(value);
+                let (init_val, val_ty) = self.gen_expr(value, Some(*ty));
+                assert_eq!(val_ty, *ty, "Type mismatch during codegen");
                 let addr_reg = self.new_reg();
                 self.emit(ir::Instr::Alloc {
                     des: addr_reg,
                     size: ty.size_in_bytes(),
                 });
-                self.symbols.insert(name.clone(), addr_reg);
+                self.symbols.insert(
+                    name.clone(),
+                    VarInfo {
+                        addr: addr_reg,
+                        ty: *ty,
+                    },
+                );
                 self.emit(ir::Instr::Store {
                     src: init_val,
                     addr: addr_reg,
+                    ty: *ty,
                 });
             }
             ast::Stmt::Assign { name, value } => {
-                let val = self.gen_expr(value);
-                let addr_reg = *self
+                let var = *self
                     .symbols
                     .get(name)
                     .unwrap_or_else(|| panic!("Undefined variable {}", name));
+                let (val, ty) = self.gen_expr(value, Some(var.ty));
+                assert_eq!(ty, var.ty, "Type mismatch during codegen");
                 self.emit(ir::Instr::Store {
                     src: val,
-                    addr: addr_reg,
+                    addr: var.addr,
+                    ty: var.ty,
                 });
             }
             ast::Stmt::Return(expr) => {
-                let val = self.gen_expr(expr);
+                let (val, _) = self.gen_expr(expr, Some(self.ret_ty));
                 self.emit(ir::Instr::Ret(Some(val)));
             }
             ast::Stmt::If {
@@ -128,7 +174,7 @@ impl<'a> Generator<'a> {
                 then_body,
                 else_body,
             } => {
-                let cond_val = self.gen_expr(cond);
+                let (cond_val, _) = self.gen_expr(cond, Some(BuiltinType::Bool));
                 let then_label = self.new_label();
                 let else_label = self.new_label();
                 let end_label = self.new_label();
@@ -179,11 +225,14 @@ impl<'a> Generator<'a> {
                 self.emit(ir::Instr::Label(start_label));
 
                 // Condition
-                let cond_val = self.gen_expr(&ast::Expr::BinaryOp {
-                    left: Box::new(iter.clone()),
-                    op: BinaryOp::Lt,
-                    right: end.clone(),
-                });
+                let (cond_val, _) = self.gen_expr(
+                    &ast::Expr::BinaryOp {
+                        left: Box::new(iter.clone()),
+                        op: BinaryOp::Lt,
+                        right: end.clone(),
+                    },
+                    Some(BuiltinType::Bool),
+                );
                 self.emit(ir::Instr::Branch {
                     cond: cond_val,
                     then_label: body_label,
@@ -225,7 +274,7 @@ impl<'a> Generator<'a> {
                 });
 
                 self.emit(ir::Instr::Label(start_label));
-                let cond_val = self.gen_expr(cond);
+                let (cond_val, _) = self.gen_expr(cond, Some(BuiltinType::Bool));
                 self.emit(ir::Instr::Branch {
                     cond: cond_val,
                     then_label: body_label,
@@ -255,43 +304,87 @@ impl<'a> Generator<'a> {
         }
     }
 
-    fn gen_expr(&mut self, expr: &ast::Expr) -> ir::Operand {
+    fn gen_expr(
+        &mut self,
+        expr: &ast::Expr,
+        expected: Option<BuiltinType>,
+    ) -> (ir::Operand, BuiltinType) {
         match expr {
-            ast::Expr::Number(n) => ir::Operand::Imm(*n),
+            ast::Expr::Number(n) => {
+                let ty = expected.unwrap_or(BuiltinType::Int {
+                    width: IntWidth::W32,
+                    signed: Signedness::Signed,
+                });
+                (ir::Operand::Imm(*n), ty)
+            }
             ast::Expr::Variable(name) => {
-                let addr_reg = *self
+                let var = *self
                     .symbols
                     .get(name)
                     .unwrap_or_else(|| panic!("Undefined variable {}", name));
                 let val_reg = self.new_reg();
                 self.emit(ir::Instr::Load {
                     des: val_reg,
-                    addr: addr_reg,
+                    addr: var.addr,
+                    ty: var.ty,
                 });
-                ir::Operand::Reg(val_reg)
+                (ir::Operand::Reg(val_reg), var.ty)
             }
             ast::Expr::BinaryOp { left, op, right } => {
-                let lhs = self.gen_expr(left);
-                let rhs = self.gen_expr(right);
+                let lhs_expected = match op {
+                    BinaryOp::Lt
+                    | BinaryOp::Le
+                    | BinaryOp::Gt
+                    | BinaryOp::Ge
+                    | BinaryOp::Eq
+                    | BinaryOp::Ne => None,
+                    _ => expected,
+                };
+                let (lhs, lhs_ty) = self.gen_expr(left, lhs_expected);
+                let (rhs, rhs_ty) = self.gen_expr(right, Some(lhs_ty));
+                assert_eq!(lhs_ty, rhs_ty, "Mismatched operand types during codegen");
+                let operand_ty = lhs_ty;
+                let op_result_ty = match op {
+                    BinaryOp::Lt
+                    | BinaryOp::Le
+                    | BinaryOp::Gt
+                    | BinaryOp::Ge
+                    | BinaryOp::Eq
+                    | BinaryOp::Ne => BuiltinType::Bool,
+                    _ => operand_ty,
+                };
                 let des = self.new_reg();
                 self.emit(ir::Instr::BinaryOp {
                     op: *op,
+                    ty: operand_ty,
                     des,
                     lhs,
                     rhs,
                 });
-                ir::Operand::Reg(des)
+                (ir::Operand::Reg(des), op_result_ty)
             }
             ast::Expr::Range { .. } => unreachable!(),
             ast::Expr::Call { name, args } => {
-                let args = args.iter().map(|arg| self.gen_expr(arg)).collect();
+                let sig = self
+                    .fn_sigs
+                    .get(name)
+                    .unwrap_or_else(|| panic!("Unknown function {}", name))
+                    .clone();
+                let mut ir_args = Vec::new();
+                for (idx, arg) in args.iter().enumerate() {
+                    let expected_arg_ty = sig.0[idx];
+                    let (op, arg_ty) = self.gen_expr(arg, Some(expected_arg_ty));
+                    assert_eq!(arg_ty, expected_arg_ty, "Call argument type mismatch");
+                    ir_args.push(op);
+                }
                 let dst = self.new_reg(); // TODO: Support void functions
                 self.emit(ir::Instr::Call {
                     name: name.clone(),
-                    args,
+                    args: ir_args,
                     dst: Some(dst),
+                    ret_ty: Some(sig.1),
                 });
-                ir::Operand::Reg(dst)
+                (ir::Operand::Reg(dst), sig.1)
             }
         }
     }
