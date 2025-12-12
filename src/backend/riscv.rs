@@ -50,8 +50,32 @@ fn compute_live_ranges(instrs: &[Instr], promoted: &HashSet<Reg>) -> Vec<LiveRan
         .collect()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PhysReg {
+    Zero,
+    Ra,
+    Sp,
+    Gp,
+    Tp,
+    T0,
+    T1,
+    T2,
+    T3,
+    T4,
+    T5,
+    T6,
+    S0,
+    S1,
+    S2,
+    S3,
+    S4,
+    S5,
+    S6,
+    S7,
+    S8,
+    S9,
+    S10,
+    S11,
     A0,
     A1,
     A2,
@@ -60,18 +84,35 @@ pub enum PhysReg {
     A5,
     A6,
     A7,
-    T0,
-    T1,
-    T2,
-    T3,
-    T4,
-    T5,
-    T6,
 }
 
 impl std::fmt::Display for PhysReg {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let s = match self {
+            PhysReg::Zero => "zero",
+            PhysReg::Ra => "ra",
+            PhysReg::Sp => "sp",
+            PhysReg::Gp => "gp",
+            PhysReg::Tp => "tp",
+            PhysReg::T0 => "t0",
+            PhysReg::T1 => "t1",
+            PhysReg::T2 => "t2",
+            PhysReg::T3 => "t3",
+            PhysReg::T4 => "t4",
+            PhysReg::T5 => "t5",
+            PhysReg::T6 => "t6",
+            PhysReg::S0 => "s0",
+            PhysReg::S1 => "s1",
+            PhysReg::S2 => "s2",
+            PhysReg::S3 => "s3",
+            PhysReg::S4 => "s4",
+            PhysReg::S5 => "s5",
+            PhysReg::S6 => "s6",
+            PhysReg::S7 => "s7",
+            PhysReg::S8 => "s8",
+            PhysReg::S9 => "s9",
+            PhysReg::S10 => "s10",
+            PhysReg::S11 => "s11",
             PhysReg::A0 => "a0",
             PhysReg::A1 => "a1",
             PhysReg::A2 => "a2",
@@ -80,19 +121,15 @@ impl std::fmt::Display for PhysReg {
             PhysReg::A5 => "a5",
             PhysReg::A6 => "a6",
             PhysReg::A7 => "a7",
-            PhysReg::T0 => "t0",
-            PhysReg::T1 => "t1",
-            PhysReg::T2 => "t2",
-            PhysReg::T3 => "t3",
-            PhysReg::T4 => "t4",
-            PhysReg::T5 => "t5",
-            PhysReg::T6 => "t6",
         };
         write!(f, "{}", s)
     }
 }
 
-const RISCV_GP_REGS: [PhysReg; 15] = [
+pub const ALLOCATABLE_REGS: [PhysReg; 11] = [
+    // We use a0-a7 and t4-t6.
+    // t0-t3 are reserved for scratch registers in codegen.
+    // s0-s11 are callee-saved, we skip them for now to avoid save/restore logic.
     PhysReg::A0,
     PhysReg::A1,
     PhysReg::A2,
@@ -101,10 +138,6 @@ const RISCV_GP_REGS: [PhysReg; 15] = [
     PhysReg::A5,
     PhysReg::A6,
     PhysReg::A7,
-    PhysReg::T0,
-    PhysReg::T1,
-    PhysReg::T2,
-    PhysReg::T3,
     PhysReg::T4,
     PhysReg::T5,
     PhysReg::T6,
@@ -252,7 +285,7 @@ impl<'a> Codegen<'a> {
         let mut asm = AsmBuilder::new();
         program.functions.iter().for_each(|func| {
             let mut codegen = Codegen {
-                alloc: alloc_regs(&func.instrs, RISCV_GP_REGS.as_ref()),
+                alloc: alloc_regs(&func.instrs, ALLOCATABLE_REGS.as_ref()),
                 asm: &mut asm,
             };
 
