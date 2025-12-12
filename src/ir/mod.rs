@@ -25,7 +25,7 @@ pub enum Instr {
     BinaryOp {
         op: BinaryOp,
         ty: BuiltinType,
-        des: Reg,
+        dst: Reg,
         lhs: Operand,
         rhs: Operand,
     },
@@ -41,12 +41,12 @@ pub enum Instr {
     Jump(Label),
 
     Alloc {
-        des: Reg,
+        dst: Reg,
         size: usize,
     },
 
     Load {
-        des: Reg,
+        dst: Reg,
         addr: Reg,
         ty: BuiltinType,
     },
@@ -65,7 +65,7 @@ pub enum Instr {
 
     Param {
         idx: usize,
-        des: Reg,
+        dst: Reg,
         ty: BuiltinType,
     },
 
@@ -136,20 +136,20 @@ impl Instr {
 
     pub fn defs(&self, f: &mut impl FnMut(Reg)) {
         match self {
-            Instr::BinaryOp { des, .. } => {
-                f(*des);
+            Instr::BinaryOp { dst, .. } => {
+                f(*dst);
             }
-            Instr::Alloc { des, .. } => {
-                f(*des);
+            Instr::Alloc { dst, .. } => {
+                f(*dst);
             }
-            Instr::Load { des, .. } => {
-                f(*des);
+            Instr::Load { dst, .. } => {
+                f(*dst);
             }
             Instr::Call { dst: Some(dst), .. } => {
                 f(*dst);
             }
-            Instr::Param { des, .. } => {
-                f(*des);
+            Instr::Param { dst, .. } => {
+                f(*dst);
             }
             _ => {}
         }
@@ -181,15 +181,15 @@ impl fmt::Display for Instr {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Instr::BinaryOp {
-                op, des, lhs, rhs, ..
+                op, dst, lhs, rhs, ..
             } => {
-                write!(f, "{} = {} {}, {}", des, op, lhs, rhs)
+                write!(f, "{} = {} {}, {}", dst, op, lhs, rhs)
             }
-            Instr::Alloc { des, size } => {
-                write!(f, "{} = alloc {}", des, size)
+            Instr::Alloc { dst, size } => {
+                write!(f, "{} = alloc {}", dst, size)
             }
-            Instr::Load { des, addr, ty } => {
-                write!(f, "{} = load {:?} {}", des, ty, addr)
+            Instr::Load { dst, addr, ty } => {
+                write!(f, "{} = load {:?} {}", dst, ty, addr)
             }
             Instr::Store { src, addr, ty } => {
                 write!(f, "store {:?} {}, {}", ty, src, addr)
@@ -202,13 +202,13 @@ impl fmt::Display for Instr {
                     .map(|a| format!("{}", a))
                     .collect::<Vec<_>>()
                     .join(", ");
-                if let Some(des) = dst {
-                    write!(f, "{} = call {}({})", des, name, args)
+                if let Some(dst) = dst {
+                    write!(f, "{} = call {}({})", dst, name, args)
                 } else {
                     write!(f, "call {}({})", name, args)
                 }
             }
-            Instr::Param { idx, des, .. } => write!(f, "{} = param {}", des, idx),
+            Instr::Param { idx, dst, .. } => write!(f, "{} = param {}", dst, idx),
             Instr::Ret(Some(operand)) => {
                 write!(f, "ret {}", operand)
             }

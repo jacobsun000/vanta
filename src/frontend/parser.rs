@@ -19,10 +19,11 @@ impl Parser {
         }
     }
 
-    pub fn parse(&mut self) -> Program {
+    pub fn parse(tokens: Vec<Token>, platform: PlatformSpec) -> Program {
+        let mut parser = Parser::new(tokens, platform);
         let mut functions = Vec::new();
-        while *self.peek() != Token::Eof {
-            functions.push(self.parse_function());
+        while *parser.peek() != Token::Eof {
+            functions.push(parser.parse_function());
         }
         Program { functions }
     }

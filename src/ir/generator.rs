@@ -103,12 +103,12 @@ impl<'a> Generator<'a> {
             let src_reg = self.new_reg();
             self.emit(ir::Instr::Param {
                 idx,
-                des: src_reg,
+                dst: src_reg,
                 ty: param.ty,
             });
             let addr_reg = self.new_reg();
             self.emit(ir::Instr::Alloc {
-                des: addr_reg,
+                dst: addr_reg,
                 size: param.ty.size_in_bytes(),
             });
             self.symbols.insert(
@@ -136,7 +136,7 @@ impl<'a> Generator<'a> {
                 assert_eq!(val_ty, *ty, "Type mismatch during codegen");
                 let addr_reg = self.new_reg();
                 self.emit(ir::Instr::Alloc {
-                    des: addr_reg,
+                    dst: addr_reg,
                     size: ty.size_in_bytes(),
                 });
                 self.symbols.insert(
@@ -324,7 +324,7 @@ impl<'a> Generator<'a> {
                     .unwrap_or_else(|| panic!("Undefined variable {}", name));
                 let val_reg = self.new_reg();
                 self.emit(ir::Instr::Load {
-                    des: val_reg,
+                    dst: val_reg,
                     addr: var.addr,
                     ty: var.ty,
                 });
@@ -353,15 +353,15 @@ impl<'a> Generator<'a> {
                     | BinaryOp::Ne => BuiltinType::Bool,
                     _ => operand_ty,
                 };
-                let des = self.new_reg();
+                let dst = self.new_reg();
                 self.emit(ir::Instr::BinaryOp {
                     op: *op,
                     ty: operand_ty,
-                    des,
+                    dst,
                     lhs,
                     rhs,
                 });
-                (ir::Operand::Reg(des), op_result_ty)
+                (ir::Operand::Reg(dst), op_result_ty)
             }
             ast::Expr::Range { .. } => unreachable!(),
             ast::Expr::Call { name, args } => {

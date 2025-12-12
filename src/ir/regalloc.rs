@@ -34,12 +34,12 @@ pub fn alloc_regs<P: Copy + PartialEq + Eq + Hash + Debug>(
     let mut next_stack_offset = 0;
 
     for instr in instrs {
-        if let Instr::Alloc { des, size } = instr {
+        if let Instr::Alloc { dst, size } = instr {
             // Heuristic: promote variables <= 8 bytes
             if *size <= 8 {
-                promoted.insert(*des);
+                promoted.insert(*dst);
             } else {
-                alloc_map.insert(*des, next_stack_offset);
+                alloc_map.insert(*dst, next_stack_offset);
                 next_stack_offset += size;
             }
         }

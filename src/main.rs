@@ -34,7 +34,7 @@ struct Args {
     #[arg(short = 's', long)]
     assembly: bool,
 
-    #[arg(short, long)]
+    #[arg(short, long, default_value = "output.s")]
     output: String,
 }
 
@@ -44,14 +44,14 @@ fn main() {
     let platform = PlatformSpec::riscv64();
 
     // Tokenization
-    let tokens = Lexer::new(&source).tokenize();
+    let tokens = Lexer::tokenize(&source);
     if args.tokens {
         println!("\n--- Tokens ---");
         println!("{:?}", tokens);
     }
 
     // AST Generation
-    let ast = Parser::new(tokens, platform.clone()).parse();
+    let ast = Parser::parse(tokens, platform.clone());
     if args.ast {
         println!("\n--- AST ---");
         println!("{:#?}", ast);

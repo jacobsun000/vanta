@@ -56,7 +56,21 @@ impl Lexer {
         }
     }
 
-    pub fn next_token(&mut self) -> Token {
+    pub fn tokenize(input: &str) -> Vec<Token> {
+        let mut tokens = Vec::new();
+        let mut lexer = Lexer::new(input);
+        loop {
+            let token = lexer.next_token();
+            if token == Token::Eof {
+                tokens.push(token);
+                break;
+            }
+            tokens.push(token);
+        }
+        tokens
+    }
+
+    fn next_token(&mut self) -> Token {
         self.consume_while(|c| c.is_whitespace());
         let cur_char = self.advance();
         if cur_char.is_none() {
@@ -106,19 +120,6 @@ impl Lexer {
             }
             _ => panic!("Unexpected character: {:?}", cur_char),
         }
-    }
-
-    pub fn tokenize(&mut self) -> Vec<Token> {
-        let mut tokens = Vec::new();
-        loop {
-            let token = self.next_token();
-            if token == Token::Eof {
-                tokens.push(token);
-                break;
-            }
-            tokens.push(token);
-        }
-        tokens
     }
 
     fn peek(&self) -> Option<char> {

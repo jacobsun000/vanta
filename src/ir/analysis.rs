@@ -25,12 +25,12 @@ pub fn compute_live_ranges(instrs: &[Instr], promoted: &HashSet<Reg>) -> Vec<Liv
                 }
                 update_range(*addr, i);
             }
-            Instr::Load { des, addr, .. } if promoted.contains(addr) => {
+            Instr::Load { dst, addr, .. } if promoted.contains(addr) => {
                 update_range(*addr, i);
-                update_range(*des, i);
+                update_range(*dst, i);
             }
-            Instr::Alloc { des, .. } if promoted.contains(des) => {
-                update_range(*des, i);
+            Instr::Alloc { dst, .. } if promoted.contains(dst) => {
+                update_range(*dst, i);
             }
             _ => {
                 instr.uses(&mut |r| update_range(r, i));
