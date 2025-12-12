@@ -209,6 +209,7 @@ impl<'a> RiscvBackend<'a> {
             BinaryOp::Sub => self.emit(&format!("  sub {}, {}, {}", des, lhs, rhs)),
             BinaryOp::Mul => self.emit(&format!("  mul {}, {}, {}", des, lhs, rhs)),
             BinaryOp::Div => self.emit(&format!("  div {}, {}, {}", des, lhs, rhs)),
+            BinaryOp::Mod => self.emit(&format!("  rem {}, {}, {}", des, lhs, rhs)),
             BinaryOp::Lt => self.emit(&format!("  slt {}, {}, {}", des, lhs, rhs)),
             BinaryOp::Gt => self.emit(&format!("  slt {}, {}, {}", des, rhs, lhs)),
             BinaryOp::Le => {
@@ -298,4 +299,3 @@ impl<'a> RiscvBackend<'a> {
         }
     }
 }
-

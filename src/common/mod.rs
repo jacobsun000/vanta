@@ -12,6 +12,7 @@ pub enum BinaryOp {
     Ge,
     Eq,
     Ne,
+    Mod,
 }
 
 impl fmt::Display for BinaryOp {
@@ -27,6 +28,7 @@ impl fmt::Display for BinaryOp {
             BinaryOp::Eq => "eq",
             BinaryOp::Gt => "gt",
             BinaryOp::Ge => "ge",
+            BinaryOp::Mod => "mod",
         };
         write!(f, "{}", op_str)
     }

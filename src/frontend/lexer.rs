@@ -16,6 +16,7 @@ pub enum Token {
     Min,    // -
     Mul,    // *
     Div,    // /
+    Mod,    // %
     Lt,     // <
     Le,     // <=
     Eq,     // ==
@@ -63,6 +64,7 @@ impl Lexer {
             '/' => Token::Div,
             ':' => Token::Colon,
             ';' => Token::Semi,
+            '%' => Token::Mod,
             '-' => self.match_next('>', Token::Arrow, Token::Min),
             '=' => self.match_next('=', Token::Eq, Token::Assign),
             '<' => self.match_next('=', Token::Le, Token::Lt),

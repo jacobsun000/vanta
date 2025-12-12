@@ -129,6 +129,7 @@ impl Parser {
             Token::Eq => self.build_binary_op(left, BinaryOp::Eq),
             Token::Gt => self.build_binary_op(left, BinaryOp::Gt),
             Token::Ge => self.build_binary_op(left, BinaryOp::Ge),
+            Token::Mod => self.build_binary_op(left, BinaryOp::Mod),
             _ => left,
         }
     }
