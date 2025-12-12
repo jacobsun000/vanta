@@ -1,241 +1,380 @@
+use crate::backend::AsmBuilder;
 use std::collections::HashMap;
 
-use crate::ir::ir::{BinaryOp, Function, Instr, Operand, Program, Reg};
+use crate::ir::ir::{BinaryOp, Instr, Operand, Program, Reg};
 
-pub struct RiscvBackend {
-    stack_map: HashMap<Reg, i64>,
-    alloc_map: HashMap<Reg, i64>,
-    stack_size: usize,
-    instructions: Vec<String>,
+#[derive(Debug, Clone, Copy)]
+pub struct LiveRange {
+    pub reg: Reg,
+    pub start: usize,
+    pub end: usize,
 }
 
-impl RiscvBackend {
-    pub fn new() -> Self {
-        Self {
-            stack_map: HashMap::new(),
-            alloc_map: HashMap::new(),
-            stack_size: 0,
-            instructions: Vec::new(),
-        }
+fn compute_live_ranges(instrs: &[Instr]) -> Vec<LiveRange> {
+    let mut first: HashMap<Reg, usize> = HashMap::new();
+    let mut last: HashMap<Reg, usize> = HashMap::new();
+
+    for (i, instr) in instrs.iter().enumerate() {
+        instr.uses(&mut |r| {
+            first.entry(r).or_insert(i);
+            last.insert(r, i);
+        });
+        instr.defs(&mut |r| {
+            first.entry(r).or_insert(i);
+            last.insert(r, i);
+        });
     }
+    first
+        .into_iter()
+        .map(|(r, s)| LiveRange {
+            reg: r,
+            start: s,
+            end: *last.get(&r).unwrap_or(&s),
+        })
+        .collect()
+}
 
-    pub fn generate(&mut self, program: &Program) -> Vec<String> {
-        self.instructions.clear();
-        program
-            .functions
-            .iter()
-            .for_each(|func| self.emit_func(func));
-        self.emit("\n\n.globl _start");
-        self.emit("_start:");
-        self.emit("  call main");
-        self.emit("  mv a0, a0");
-        self.emit("  li a7, 93");
-        self.emit("  ecall");
-        self.instructions.clone()
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PhysReg {
+    A0,
+    A1,
+    A2,
+    A3,
+    A4,
+    A5,
+    A6,
+    A7,
+    T0,
+    T1,
+    T2,
+    T3,
+    T4,
+    T5,
+    T6,
+}
+
+impl std::fmt::Display for PhysReg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            PhysReg::A0 => "a0",
+            PhysReg::A1 => "a1",
+            PhysReg::A2 => "a2",
+            PhysReg::A3 => "a3",
+            PhysReg::A4 => "a4",
+            PhysReg::A5 => "a5",
+            PhysReg::A6 => "a6",
+            PhysReg::A7 => "a7",
+            PhysReg::T0 => "t0",
+            PhysReg::T1 => "t1",
+            PhysReg::T2 => "t2",
+            PhysReg::T3 => "t3",
+            PhysReg::T4 => "t4",
+            PhysReg::T5 => "t5",
+            PhysReg::T6 => "t6",
+        };
+        write!(f, "{}", s)
     }
+}
 
-    fn emit_func(&mut self, func: &Function) {
-        self.analyze_stack(func);
+const RISCV_GP_REGS: [PhysReg; 15] = [
+    PhysReg::A0,
+    PhysReg::A1,
+    PhysReg::A2,
+    PhysReg::A3,
+    PhysReg::A4,
+    PhysReg::A5,
+    PhysReg::A6,
+    PhysReg::A7,
+    PhysReg::T0,
+    PhysReg::T1,
+    PhysReg::T2,
+    PhysReg::T3,
+    PhysReg::T4,
+    PhysReg::T5,
+    PhysReg::T6,
+];
 
-        // 1. Prologue
-        self.emit(&format!("\n\n{}:", func.name));
-        self.emit("  # Prologue");
-        // Save return address and old frame pointer
-        self.emit("  addi sp, sp, -16");
-        self.emit("  sd ra, 8(sp)");
-        self.emit("  sd s0, 0(sp)");
-        self.emit("  addi s0, sp, 16");
-        // Offset stack pointer for local variables
-        self.emit(&format!("  addi sp, sp, -{}", self.stack_size));
+pub enum Location {
+    Reg(PhysReg),
+    Stack(i64),
+}
 
-        // 2. Body
-        self.emit("  # Body");
-        for instr in &func.instrs {
-            self.emit_instr(instr);
-        }
-    }
+pub struct AllocResult {
+    pub reg_locs: HashMap<Reg, Location>,
+    pub frame_size: usize,
+}
 
-    fn analyze_stack(&mut self, func: &Function) {
-        let max_reg = func
-            .instrs
-            .iter()
-            .flat_map(|instr| match instr {
-                Instr::BinaryOp { des, lhs, rhs, .. } => {
-                    let mut regs = vec![*des];
-                    if let Operand::Reg(r) = lhs {
-                        regs.push(*r);
-                    }
-                    if let Operand::Reg(r) = rhs {
-                        regs.push(*r);
-                    }
-                    regs
+struct Interval {
+    reg: Reg,
+    start: usize,
+    end: usize,
+    loc: Option<Location>,
+}
+
+fn alloc_regs(instrs: &[Instr], available: &[PhysReg]) -> AllocResult {
+    // Compute live ranges
+    let live_ranges = compute_live_ranges(instrs);
+
+    // Transform live ranges into intervals
+    let mut intervals: Vec<Interval> = live_ranges
+        .into_iter()
+        .map(|lr| Interval {
+            reg: lr.reg,
+            start: lr.start,
+            end: lr.end,
+            loc: None,
+        })
+        .collect();
+
+    // Sort by start
+    intervals.sort_by_key(|iv| iv.start);
+    let mut active: Vec<usize> = Vec::new(); // indices of intervals
+    let mut free_regs: Vec<PhysReg> = available.to_vec();
+    let mut next_spill_offset: i64 = 0;
+    let cmp_end =
+        |a: &usize, b: &usize, intervals: &Vec<Interval>| intervals[*a].end.cmp(&intervals[*b].end);
+    for i in 0..intervals.len() {
+        let cur_start = intervals[i].start;
+        // Remove expired intervals and free their registers
+        let mut j = 0;
+        while j < active.len() {
+            let idx = active[j];
+            if intervals[idx].end < cur_start {
+                if let Some(Location::Reg(pr)) = intervals[idx].loc {
+                    free_regs.push(pr);
                 }
-                Instr::Alloc { des, .. } => vec![*des],
-                Instr::Load { des, addr } => vec![*des, *addr],
-                Instr::Store { addr, .. } => vec![*addr],
-                Instr::Ret(op) => match op {
-                    Some(Operand::Reg(r)) => vec![*r],
-                    _ => vec![],
-                },
-                Instr::Branch { cond, .. } => match cond {
-                    Operand::Reg(r) => vec![*r],
-                    _ => vec![],
-                },
-                Instr::Label(_) | Instr::Jump(_) => vec![],
-            })
-            .map(|Reg(r)| r)
-            .max()
-            .unwrap_or(0);
-
-        let mut current_offset = -16; // Start after saved s0/ra
-
-        // 1. Assign spill slots for virtual registers (8 bytes each)
-        for reg_id in 0..=max_reg {
-            current_offset -= 8;
-            self.stack_map.insert(Reg(reg_id), current_offset);
-        }
-
-        // 2. Assign stack space for Alloc instructions
-        for instr in &func.instrs {
-            if let Instr::Alloc { des, size } = instr {
-                // Align allocation size to 8 bytes
-                let alloc_size = (*size as i64 + 7) & !7;
-                current_offset -= alloc_size;
-                self.alloc_map.insert(*des, current_offset);
+                active.remove(j);
+            } else {
+                j += 1;
             }
         }
+        // Assign location to current interval
+        if let Some(pr) = free_regs.pop() {
+            intervals[i].loc = Some(Location::Reg(pr));
+            active.push(i);
+        } else {
+            // No free registers, need to spill
+            if let Some((spill_idx, _)) = active
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| cmp_end(&a, &b, &intervals))
+            {
+                let spill_idx = active[spill_idx];
+                if intervals[spill_idx].end > intervals[i].end {
+                    // Case 1: Spill the active interval and reallocate its register
+                    let spilled_pr = match intervals[spill_idx].loc {
+                        Some(Location::Reg(pr)) => pr,
+                        _ => unreachable!(),
+                    };
+                    // Allocate stack slot for spilled interval
+                    next_spill_offset -= 4;
+                    intervals[spill_idx].loc = Some(Location::Stack(next_spill_offset));
+                    // Use its register for current interval
+                    intervals[i].loc = Some(Location::Reg(spilled_pr));
+                    // Put current interval into active
+                    active.retain(|&x| x != spill_idx);
+                    active.push(i);
+                } else {
+                    // Case 2: Current interval is shallower, spill it
+                    next_spill_offset -= 4;
+                    intervals[i].loc = Some(Location::Stack(next_spill_offset));
+                }
+            } else {
+                // unreachable, active and free_regs are all empty
+                next_spill_offset -= 4;
+                intervals[i].loc = Some(Location::Stack(next_spill_offset));
+            }
+        }
+    }
+    // Collect location results of intervals
+    let mut reg_locs = HashMap::new();
+    for it in intervals {
+        reg_locs.insert(it.reg, it.loc.expect("every interval must have a loc"));
+    }
+    let frame_size = -next_spill_offset as usize;
 
-        // Calculate total stack size needed, aligned to 16 bytes
-        // current_offset is negative relative to s0.
-        // sp needs to be at s0 + current_offset (or lower).
-        // The prologue already does `addi sp, sp, -16` (setting s0 = old_sp - 16? No, s0 = sp + 16).
-        // Prologue:
-        //   addi sp, sp, -16
-        //   sd ra, 8(sp)
-        //   sd s0, 0(sp)
-        //   addi s0, sp, 16  <- s0 points to old sp (top of frame)
-        //   addi sp, sp, -stack_size
-        //
-        // Final sp = s0 - 16 - stack_size.
-        // We need valid memory down to `s0 + current_offset`.
-        // So `s0 - 16 - stack_size` <= `s0 + current_offset`.
-        // `-16 - stack_size <= current_offset`
-        // `stack_size >= -16 - current_offset`
-        // Since `current_offset` starts at -16 and goes down:
-        // `stack_size >= -(current_offset + 16)` ?
-        // Example: offset = -24 (one reg).
-        // stack_size >= -(-24 + 16) = -(-8) = 8.
-        //
-        // But simply: `stack_size` is the *additional* space allocated.
-        // Total used space below s0 is `-current_offset`.
-        // 16 bytes are already allocated.
-        // So `stack_size` needs to cover `(-current_offset) - 16`.
+    AllocResult {
+        reg_locs,
+        frame_size,
+    }
+}
 
-        let used_size = -current_offset;
-        let extra_needed = if used_size > 16 { used_size - 16 } else { 0 };
-        self.stack_size = (extra_needed as usize + 15) & !15;
+pub struct Codegen<'a> {
+    alloc: AllocResult,
+    asm: &'a mut AsmBuilder,
+}
+
+impl<'a> Codegen<'a> {
+    pub fn generate(program: &Program) -> Vec<String> {
+        let mut asm = AsmBuilder::new();
+        program.functions.iter().for_each(|func| {
+            let mut codegen = Codegen {
+                alloc: alloc_regs(&func.instrs, RISCV_GP_REGS.as_ref()),
+                asm: &mut asm,
+            };
+
+            codegen.emit(&format!("{}:", func.name));
+            codegen.emit_prologue();
+            codegen.emit("  # Body");
+            for instr in &func.instrs {
+                codegen.emit_instr(instr);
+            }
+            codegen.emit_epilogue();
+        });
+
+        asm.emit("\n\n.globl _start");
+        asm.emit("_start:");
+        asm.emit("  call main");
+        asm.emit("  mv a0, a0");
+        asm.emit("  li a7, 93");
+        asm.emit("  ecall");
+        asm.into_vec()
     }
 
-    pub fn emit(&mut self, s: &str) {
-        self.instructions.push(s.into());
+    fn load_vreg(&mut self, vr: Reg, scratch: PhysReg) -> PhysReg {
+        match self.alloc.reg_locs.get(&vr).expect("missing vreg loc") {
+            Location::Reg(pr) => *pr,
+            Location::Stack(off) => {
+                self.asm.emit(&format!("  lw {}, {}(sp)", scratch, off));
+                scratch
+            }
+        }
+    }
+
+    fn store_vreg(&mut self, dest: Reg, value: PhysReg) {
+        match self.alloc.reg_locs.get(&dest).expect("missing vreg loc") {
+            Location::Reg(_) => {}
+            Location::Stack(off) => {
+                self.asm.emit(&format!("  sw {}, {}(sp)", value, off));
+            }
+        }
+    }
+
+    fn load_imm(&mut self, imm: i32, dest: PhysReg) {
+        self.asm.emit(&format!("  li {}, {}", dest, imm));
+    }
+
+    fn load_operand(&mut self, op: &Operand, scratch: PhysReg) -> PhysReg {
+        match op {
+            Operand::Imm(imm) => {
+                self.load_imm(*imm, scratch);
+                scratch
+            }
+            Operand::Reg(r) => self.load_vreg(*r, scratch),
+        }
+    }
+
+    fn load_vreg_for_write(&mut self, dest: Reg, scratch: PhysReg) -> PhysReg {
+        match self.alloc.reg_locs.get(&dest).expect("missing dest loc") {
+            Location::Reg(pr) => *pr,
+            Location::Stack(_) => scratch,
+        }
+    }
+
+    fn emit(&mut self, s: &str) {
+        self.asm.emit(s);
+    }
+
+    fn emit_prologue(&mut self) {
+        self.asm.emit("  # Prologue");
+        // Save return address and old frame pointer
+        self.asm.emit("  addi sp, sp, -16");
+        self.asm.emit("  sd ra, 8(sp)");
+        self.asm.emit("  sd s0, 0(sp)");
+        self.asm.emit("  addi s0, sp, 16");
+        // Offset stack pointer for local variables
+        self.asm
+            .emit(&format!("  addi sp, sp, -{}", self.alloc.frame_size));
+    }
+
+    fn emit_epilogue(&mut self) {
+        self.asm.emit("  # Epilogue");
+        self.asm
+            .emit(&format!("  addi sp, sp, {}", self.alloc.frame_size));
+        self.asm.emit("  ld s0, 0(sp)");
+        self.asm.emit("  ld ra, 8(sp)");
+        self.asm.emit("  addi sp, sp, 16");
+        self.asm.emit("  ret");
+    }
+
+    fn emit_binary_op(&mut self, instr: &Instr) {
+        let (op, des, lhs, rhs) = match instr {
+            Instr::BinaryOp { op, des, lhs, rhs } => (op, des, lhs, rhs),
+            _ => unreachable!(),
+        };
+        let des_vr = *des;
+        let lhs = self.load_operand(lhs, PhysReg::T0);
+        let rhs = self.load_operand(rhs, PhysReg::T1);
+        let des = self.load_vreg_for_write(*des, PhysReg::T2);
+        let temp = PhysReg::T3;
+        match op {
+            BinaryOp::Add => self.emit(&format!("  add {}, {}, {}", des, lhs, rhs)),
+            BinaryOp::Sub => self.emit(&format!("  sub {}, {}, {}", des, lhs, rhs)),
+            BinaryOp::Mul => self.emit(&format!("  mul {}, {}, {}", des, lhs, rhs)),
+            BinaryOp::Div => self.emit(&format!("  div {}, {}, {}", des, lhs, rhs)),
+            BinaryOp::Lt => self.emit(&format!("  slt {}, {}, {}", des, lhs, rhs)),
+            BinaryOp::Gt => self.emit(&format!("  slt {}, {}, {}", des, rhs, lhs)),
+            BinaryOp::Le => {
+                self.emit(&format!("  slt {}, {}, {}", des, rhs, lhs));
+                self.emit(&format!("  xori {}, {}, 1", des, des));
+            }
+            BinaryOp::Ge => {
+                self.emit(&format!("  slt {}, {}, {}", des, lhs, rhs));
+                self.emit(&format!("  xori {}, {}, 1", des, des));
+            }
+            BinaryOp::Eq => {
+                self.emit(&format!("  sub {}, {}, {}", temp, lhs, rhs));
+                self.emit(&format!("  seqz {}, {}", des, temp));
+            }
+            BinaryOp::Ne => {
+                self.emit(&format!("  sub {}, {}, {}", temp, lhs, rhs));
+                self.emit(&format!("  snez {}, {}", des, temp));
+            }
+        }
+        self.store_vreg(des_vr, des);
     }
 
     fn emit_instr(&mut self, instr: &Instr) {
-        // log the instruction as a comment for now
-        self.emit(&format!("  # {:?}", instr));
+        let a0 = PhysReg::A0;
+        let s1 = PhysReg::T0;
+        let s2 = PhysReg::T1;
 
         match instr {
-            Instr::BinaryOp { op, des, lhs, rhs } => {
-                self.load_operand("t0", lhs);
-                self.load_operand("t1", rhs);
-                match op {
-                    BinaryOp::Add => self.emit("  add t0, t0, t1"),
-                    BinaryOp::Sub => self.emit("  sub t0, t0, t1"),
-                    BinaryOp::Mul => self.emit("  mul t0, t0, t1"),
-                    BinaryOp::Div => self.emit("  div t0, t0, t1"),
-                    BinaryOp::Lt => self.emit("  slt t0, t0, t1"),
-                    BinaryOp::Le => {
-                        self.emit("  slt t2, t1, t0");
-                        self.emit("  xori t0, t2, 1");
-                    }
-                    BinaryOp::Eq => {
-                        self.emit("  xor t2, t0, t1");
-                        self.emit("  seqz t0, t2");
-                    }
-                    BinaryOp::Ne => {
-                        self.emit("  xor t2, t0, t1");
-                        self.emit("  snez t0, t2");
-                    }
-                    BinaryOp::Gt => {
-                        self.emit("  slt t0, t1, t0");
-                    }
-                    BinaryOp::Ge => {
-                        self.emit("  slt t2, t0, t1");
-                        self.emit("  xori t0, t2, 1");
-                    }
-                }
-                self.store_reg("t0", des);
-            }
-            Instr::Alloc { des, .. } => {
-                let offset = self.alloc_map.get(des).unwrap();
-                self.emit(&format!("  addi t0, s0, {}", offset));
-                self.store_reg("t0", des);
-            }
-            Instr::Load { des, addr } => {
-                self.load_reg("t0", addr);
-                self.emit("  lw t1, 0(t0)"); // Load 32-bit int
-                self.store_reg("t1", des);
-            }
-            Instr::Store { src, addr } => {
-                self.load_operand("t0", src);
-                self.load_reg("t1", addr);
-                self.emit("  sw t0, 0(t1)"); // Store 32-bit int
-            }
-            Instr::Ret(val) => {
-                if let Some(v) = val {
-                    self.load_operand("a0", v);
-                }
-                self.emit("  # Epilogue");
-                self.emit(&format!("  addi sp, sp, {}", self.stack_size));
-                self.emit("  ld s0, 0(sp)");
-                self.emit("  ld ra, 8(sp)");
-                self.emit("  addi sp, sp, 16");
-                self.emit("  ret");
-            }
-            Instr::Label(label) => {
-                self.emit(&format!("{}:", label));
-            }
-            Instr::Jump(label) => {
-                self.emit(&format!("  j {}", label));
-            }
+            Instr::Label(l) => self.asm.emit(&format!("{}:", l)),
+            Instr::Jump(l) => self.asm.emit(&format!("  j {}", l)),
             Instr::Branch {
                 cond,
                 then_label,
                 else_label,
             } => {
-                self.load_operand("t0", cond);
-                self.emit(&format!("  bne t0, zero, {}", then_label));
-                self.emit(&format!("  j {}", else_label));
+                let cond = self.load_operand(cond, s1);
+                self.asm.emit(&format!("  beqz {}, {}", cond, then_label));
+                self.asm.emit(&format!("  j {}", else_label));
+            }
+            Instr::Load { des, addr } => {
+                let addr = self.load_vreg(*addr, s1);
+                let des_pr = self.load_vreg_for_write(*des, s2);
+                self.asm.emit(&format!("  lw {}, 0({})", des_pr, addr));
+                self.store_vreg(*des, des_pr);
+            }
+            Instr::Store { src, addr } => {
+                let src_pr = self.load_operand(src, s1);
+                let addr_pr = self.load_vreg(*addr, s2);
+                self.asm.emit(&format!("  sw {}, 0({})", src_pr, addr_pr));
+            }
+            Instr::Ret(v) => {
+                if let Some(op) = v {
+                    let r = self.load_operand(op, a0);
+                    if r != PhysReg::A0 {
+                        self.asm.emit(&format!("  mv a0, {}", r));
+                    }
+                }
+                self.emit_epilogue();
+            }
+            Instr::BinaryOp { .. } => self.emit_binary_op(instr),
+            Instr::Alloc { .. } => {
+                panic!("Not implemented yet");
             }
         }
-    }
-
-    fn load_operand(&mut self, reg: &str, op: &Operand) {
-        match op {
-            Operand::Imm(val) => {
-                self.emit(&format!("  li {}, {}", reg, val));
-            }
-            Operand::Reg(r) => self.load_reg(reg, r),
-        }
-    }
-
-    fn load_reg(&mut self, reg: &str, r: &Reg) {
-        let offset = self.stack_map.get(r).unwrap();
-        self.emit(&format!("  ld {}, {}(s0)", reg, offset));
-    }
-
-    fn store_reg(&mut self, reg: &str, r: &Reg) {
-        let offset = self.stack_map.get(r).unwrap();
-        self.emit(&format!("  sd {}, {}(s0)", reg, offset));
     }
 }

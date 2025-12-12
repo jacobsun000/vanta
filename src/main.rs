@@ -65,7 +65,7 @@ fn main() {
     }
 
     // Assembly Generation
-    let instrs = backend::riscv::RiscvBackend::new().generate(&ir);
+    let instrs = backend::riscv::Codegen::generate(&ir);
     if args.assembly {
         println!("\n--- RiscV Code ---");
         for instr in &instrs {

@@ -74,6 +74,54 @@ pub struct Program {
     pub functions: Vec<Function>,
 }
 
+impl Operand {
+    fn uses(&self, f: &mut impl FnMut(Reg)) {
+        if let Operand::Reg(r) = self {
+            f(*r);
+        }
+    }
+}
+
+impl Instr {
+    pub fn uses(&self, f: &mut impl FnMut(Reg)) {
+        match self {
+            Instr::BinaryOp { lhs, rhs, .. } => {
+                lhs.uses(f);
+                rhs.uses(f);
+            }
+            Instr::Load { addr, .. } => {
+                f(*addr);
+            }
+            Instr::Store { src, addr } => {
+                src.uses(f);
+                f(*addr);
+            }
+            Instr::Ret(Some(operand)) => {
+                operand.uses(f);
+            }
+            Instr::Branch { cond, .. } => {
+                cond.uses(f);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn defs(&self, f: &mut impl FnMut(Reg)) {
+        match self {
+            Instr::BinaryOp { des, .. } => {
+                f(*des);
+            }
+            Instr::Alloc { des, .. } => {
+                f(*des);
+            }
+            Instr::Load { des, .. } => {
+                f(*des);
+            }
+            _ => {}
+        }
+    }
+}
+
 impl fmt::Display for BinaryOp {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let op_str = match self {
