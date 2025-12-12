@@ -9,6 +9,8 @@ pub enum Token {
     While,
     In,
     Return,
+    Continue,
+    Break,
 
     // Identifiers and literals
     Ident(String),
@@ -87,6 +89,8 @@ impl Lexer {
                     "else" => Token::Else,
                     "for" => Token::For,
                     "while" => Token::While,
+                    "continue" => Token::Continue,
+                    "break" => Token::Break,
                     "in" => Token::In,
                     "return" => Token::Return,
                     _ => Token::Ident(ident),

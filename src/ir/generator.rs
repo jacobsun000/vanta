@@ -3,11 +3,17 @@ use crate::frontend::ast::{self};
 use crate::ir::{self, IrBuilder};
 use std::collections::HashMap;
 
+struct LoopContext {
+    break_label: ir::Label,
+    continue_label: ir::Label,
+}
+
 pub struct Generator<'a> {
     // Current function context
     next_reg: usize,
     next_label: usize,
     symbols: HashMap<String, ir::Reg>,
+    loop_stack: Vec<LoopContext>,
     ir: &'a mut IrBuilder,
 }
 
@@ -23,6 +29,7 @@ impl<'a> Generator<'a> {
             next_reg: 0,
             next_label: 0,
             symbols: HashMap::new(),
+            loop_stack: Vec::new(),
             ir: &mut ir,
         };
         match &func.body {
@@ -117,6 +124,10 @@ impl<'a> Generator<'a> {
                 let start_label = self.new_label();
                 let body_label = self.new_label();
                 let end_label = self.new_label();
+                self.loop_stack.push(LoopContext {
+                    break_label: end_label,
+                    continue_label: start_label,
+                });
                 let (start, end) = if let ast::Expr::Range { start, end } = range {
                     (start, end)
                 } else {
@@ -166,11 +177,16 @@ impl<'a> Generator<'a> {
                 });
                 self.emit(ir::Instr::Jump(start_label));
                 self.emit(ir::Instr::Label(end_label));
+                self.loop_stack.pop().unwrap();
             }
             ast::Stmt::While { cond, body } => {
                 let start_label = self.new_label();
                 let body_label = self.new_label();
                 let end_label = self.new_label();
+                self.loop_stack.push(LoopContext {
+                    break_label: end_label,
+                    continue_label: start_label,
+                });
 
                 self.emit(ir::Instr::Label(start_label));
                 let cond_val = self.gen_expr(cond);
@@ -185,6 +201,15 @@ impl<'a> Generator<'a> {
                 self.emit(ir::Instr::Jump(start_label));
 
                 self.emit(ir::Instr::Label(end_label));
+                self.loop_stack.pop().unwrap();
+            }
+            ast::Stmt::Break => {
+                let target_ctx = self.loop_stack.last().expect("break outside loop");
+                self.emit(ir::Instr::Jump(target_ctx.break_label));
+            }
+            ast::Stmt::Continue => {
+                let target_ctx = self.loop_stack.last().expect("continue outside loop");
+                self.emit(ir::Instr::Jump(target_ctx.continue_label));
             }
             ast::Stmt::Block(stmts) => {
                 for s in stmts {

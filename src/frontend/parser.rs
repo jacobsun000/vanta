@@ -128,6 +128,14 @@ impl Parser {
                 let body = Box::new(self.parse_stmt());
                 Stmt::While { cond, body }
             }
+            Token::Break => {
+                self.expect(Token::Semi);
+                Stmt::Break
+            }
+            Token::Continue => {
+                self.expect(Token::Semi);
+                Stmt::Continue
+            }
             Token::Ident(name) => {
                 let name = name.clone();
                 self.expect(Token::Assign);

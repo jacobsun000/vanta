@@ -40,6 +40,8 @@ pub enum Stmt {
         cond: Expr,
         body: Box<Stmt>,
     },
+    Break,
+    Continue,
     Return(Expr),
     Block(Vec<Stmt>),
 }
