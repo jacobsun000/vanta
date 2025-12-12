@@ -295,27 +295,26 @@ impl<'a> Codegen<'a> {
 
     fn emit_prologue(&mut self) {
         self.asm.emit("  # Prologue");
-        // Save return address and old frame pointer
-        self.asm.emit("  addi sp, sp, -16");
-        self.asm.emit("  sd ra, 8(sp)");
-        self.asm.emit("  sd s0, 0(sp)");
-        self.asm.emit("  addi s0, sp, 16");
-        // Offset stack pointer for local variables
-        if self.alloc.frame_size > 0 {
-            self.asm
-                .emit(&format!("  addi sp, sp, -{}", self.alloc.frame_size));
-        }
+        let total_frame_size = self.alloc.frame_size + 16;
+        self.asm
+            .emit(&format!("  addi sp, sp, -{}", total_frame_size));
+        self.asm
+            .emit(&format!("  sd ra, {}(sp)", total_frame_size - 8));
+        self.asm
+            .emit(&format!("  sd s0, {}(sp)", total_frame_size - 16));
+        self.asm
+            .emit(&format!("  addi s0, sp, {}", total_frame_size));
     }
 
     fn emit_epilogue(&mut self) {
         self.asm.emit("  # Epilogue");
-        if self.alloc.frame_size > 0 {
-            self.asm
-                .emit(&format!("  addi sp, sp, {}", self.alloc.frame_size));
-        }
-        self.asm.emit("  ld s0, 0(sp)");
-        self.asm.emit("  ld ra, 8(sp)");
-        self.asm.emit("  addi sp, sp, 16");
+        let total_frame_size = self.alloc.frame_size + 16;
+        self.asm
+            .emit(&format!("  ld s0, {}(sp)", total_frame_size - 16));
+        self.asm
+            .emit(&format!("  ld ra, {}(sp)", total_frame_size - 8));
+        self.asm
+            .emit(&format!("  addi sp, sp, {}", total_frame_size));
         self.asm.emit("  ret");
     }
 
@@ -403,4 +402,3 @@ impl<'a> Codegen<'a> {
         }
     }
 }
-
