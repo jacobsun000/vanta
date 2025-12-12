@@ -1,4 +1,5 @@
-use crate::frontend::ast::{BinaryOp, Expr, Function, Program, Stmt};
+use crate::common::BinaryOp;
+use crate::frontend::ast::{Expr, Function, Program, Stmt};
 use crate::frontend::lexer::Token;
 
 pub struct Parser {

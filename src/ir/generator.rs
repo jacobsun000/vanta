@@ -1,23 +1,16 @@
+use crate::frontend::ast::{self};
+use crate::ir::{self};
 use std::collections::HashMap;
 
-use crate::frontend::ast;
-use crate::ir::ir;
-
+#[derive(Default)]
 pub struct Generator {
-    reg_coueter: usize,
-    label_counter: usize,
+    // Current function context
+    next_reg: usize,
+    next_label: usize,
     symbols: HashMap<String, ir::Reg>,
 }
 
 impl Generator {
-    pub fn new() -> Self {
-        Self {
-            reg_coueter: 0,
-            label_counter: 0,
-            symbols: HashMap::new(),
-        }
-    }
-
     pub fn generate(&mut self, program: &ast::Program) -> ir::Program {
         let functions = program
             .functions
@@ -45,14 +38,14 @@ impl Generator {
     }
 
     fn new_reg(&mut self) -> ir::Reg {
-        let reg = ir::Reg(self.reg_coueter);
-        self.reg_coueter += 1;
+        let reg = ir::Reg(self.next_reg);
+        self.next_reg += 1;
         reg
     }
 
     fn new_label(&mut self) -> ir::Label {
-        let label = ir::Label(self.label_counter);
-        self.label_counter += 1;
+        let label = ir::Label(self.next_label);
+        self.next_label += 1;
         label
     }
 
@@ -84,7 +77,7 @@ impl Generator {
                 let then_label = self.new_label();
                 let else_label = self.new_label();
                 let end_label = self.new_label();
-                self.reg_coueter += 1;
+                // self.next_reg += 1; // Unnecessary line from previous code?
 
                 output.push(ir::Instr::Branch {
                     cond: cond_val,

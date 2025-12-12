@@ -3,10 +3,13 @@ use std::fs;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 
-mod backend;
-mod frontend;
-mod ir;
+pub mod backend;
+pub mod common;
+pub mod frontend;
+pub mod ir;
 
+use backend::Backend;
+use backend::riscv::RiscvBackend;
 use frontend::lexer::Lexer;
 use frontend::parser::Parser;
 
@@ -53,7 +56,7 @@ fn main() {
     }
 
     // IR Generation
-    let ir = Generator::new().generate(&ast);
+    let ir = Generator::default().generate(&ast);
     if args.ir {
         println!("\n--- IR ---");
         for func in &ir.functions {
@@ -65,7 +68,7 @@ fn main() {
     }
 
     // Assembly Generation
-    let instrs = backend::riscv::Codegen::generate(&ir);
+    let instrs = RiscvBackend::generate(&ir);
     if args.assembly {
         println!("\n--- RiscV Code ---");
         for instr in &instrs {
@@ -88,3 +91,4 @@ fn write_lines(path: &str, lines: Vec<String>) -> std::io::Result<()> {
     writer.flush()?;
     Ok(())
 }
+

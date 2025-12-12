@@ -1,4 +1,4 @@
-pub use crate::ir::ir::BinaryOp;
+pub use crate::common::BinaryOp;
 
 #[derive(Debug, Clone)]
 pub enum Expr {

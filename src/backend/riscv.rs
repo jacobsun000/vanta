@@ -1,54 +1,7 @@
-use crate::backend::AsmBuilder;
-use std::collections::{HashMap, HashSet};
-
-use crate::ir::ir::{BinaryOp, Instr, Operand, Program, Reg};
-
-#[derive(Debug, Clone, Copy)]
-pub struct LiveRange {
-    pub reg: Reg,
-    pub start: usize,
-    pub end: usize,
-}
-
-fn compute_live_ranges(instrs: &[Instr], promoted: &HashSet<Reg>) -> Vec<LiveRange> {
-    let mut first: HashMap<Reg, usize> = HashMap::new();
-    let mut last: HashMap<Reg, usize> = HashMap::new();
-
-    let mut update_range = |r: Reg, i: usize| {
-        first.entry(r).or_insert(i);
-        last.insert(r, i);
-    };
-
-    for (i, instr) in instrs.iter().enumerate() {
-        match instr {
-            Instr::Store { src, addr } if promoted.contains(addr) => {
-                if let Operand::Reg(r) = src {
-                    update_range(*r, i);
-                }
-                update_range(*addr, i);
-            }
-            Instr::Load { des, addr } if promoted.contains(addr) => {
-                update_range(*addr, i);
-                update_range(*des, i);
-            }
-            Instr::Alloc { des, .. } if promoted.contains(des) => {
-                update_range(*des, i);
-            }
-            _ => {
-                instr.uses(&mut |r| update_range(r, i));
-                instr.defs(&mut |r| update_range(r, i));
-            }
-        }
-    }
-    first
-        .into_iter()
-        .map(|(r, s)| LiveRange {
-            reg: r,
-            start: s,
-            end: *last.get(&r).unwrap_or(&s),
-        })
-        .collect()
-}
+use crate::backend::{AsmBuilder, Backend};
+use crate::common::BinaryOp;
+use crate::ir::regalloc::{AllocResult, Location, alloc_regs};
+use crate::ir::{Instr, Operand, Program, Reg};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PhysReg {
@@ -127,9 +80,6 @@ impl std::fmt::Display for PhysReg {
 }
 
 pub const ALLOCATABLE_REGS: [PhysReg; 11] = [
-    // We use a0-a7 and t4-t6.
-    // t0-t3 are reserved for scratch registers in codegen.
-    // s0-s11 are callee-saved, we skip them for now to avoid save/restore logic.
     PhysReg::A0,
     PhysReg::A1,
     PhysReg::A2,
@@ -143,148 +93,16 @@ pub const ALLOCATABLE_REGS: [PhysReg; 11] = [
     PhysReg::T6,
 ];
 
-pub enum Location {
-    Reg(PhysReg),
-    Stack(usize), // Positive offset from SP
-}
-
-pub struct AllocResult {
-    pub reg_locs: HashMap<Reg, Location>,
-    pub alloc_map: HashMap<Reg, usize>, // Map from Alloc-defined Reg to stack offset
-    pub frame_size: usize,
-    pub promoted: HashSet<Reg>,
-}
-
-struct Interval {
-    reg: Reg,
-    start: usize,
-    end: usize,
-    loc: Option<Location>,
-}
-
-fn alloc_regs(instrs: &[Instr], available: &[PhysReg]) -> AllocResult {
-    // 1. Analyze Alloc instructions
-    let mut alloc_map = HashMap::new();
-    let mut promoted = HashSet::new();
-    let mut next_stack_offset = 0;
-
-    for instr in instrs {
-        if let Instr::Alloc { des, size } = instr {
-            if *size <= 8 {
-                promoted.insert(*des);
-            } else {
-                alloc_map.insert(*des, next_stack_offset);
-                next_stack_offset += size;
-            }
-        }
-    }
-
-    // Compute live ranges
-    let live_ranges = compute_live_ranges(instrs, &promoted);
-
-    // Transform live ranges into intervals
-    let mut intervals: Vec<Interval> = live_ranges
-        .into_iter()
-        .map(|lr| Interval {
-            reg: lr.reg,
-            start: lr.start,
-            end: lr.end,
-            loc: None,
-        })
-        .collect();
-
-    // Sort by start
-    intervals.sort_by_key(|iv| iv.start);
-    let mut active: Vec<usize> = Vec::new(); // indices of intervals
-    let mut free_regs: Vec<PhysReg> = available.to_vec();
-
-    let cmp_end =
-        |a: &usize, b: &usize, intervals: &Vec<Interval>| intervals[*a].end.cmp(&intervals[*b].end);
-
-    for i in 0..intervals.len() {
-        let cur_start = intervals[i].start;
-        // Remove expired intervals and free their registers
-        let mut j = 0;
-        while j < active.len() {
-            let idx = active[j];
-            if intervals[idx].end < cur_start {
-                if let Some(Location::Reg(pr)) = intervals[idx].loc {
-                    free_regs.push(pr);
-                }
-                active.remove(j);
-            } else {
-                j += 1;
-            }
-        }
-        // Assign location to current interval
-        if let Some(pr) = free_regs.pop() {
-            intervals[i].loc = Some(Location::Reg(pr));
-            active.push(i);
-        } else {
-            // No free registers, need to spill
-            if let Some((spill_idx, _)) = active
-                .iter()
-                .enumerate()
-                .max_by(|(_, a), (_, b)| cmp_end(&a, &b, &intervals))
-            {
-                let spill_idx = active[spill_idx];
-                if intervals[spill_idx].end > intervals[i].end {
-                    // Case 1: Spill the active interval and reallocate its register
-                    let spilled_pr = match intervals[spill_idx].loc {
-                        Some(Location::Reg(pr)) => pr,
-                        _ => unreachable!(),
-                    };
-                    // Allocate stack slot for spilled interval
-                    intervals[spill_idx].loc = Some(Location::Stack(next_stack_offset));
-                    next_stack_offset += 8; // Assume 8 byte spill slots for simplicity
-
-                    // Use its register for current interval
-                    intervals[i].loc = Some(Location::Reg(spilled_pr));
-                    // Put current interval into active
-                    active.retain(|&x| x != spill_idx);
-                    active.push(i);
-                } else {
-                    // Case 2: Current interval is shallower, spill it
-                    intervals[i].loc = Some(Location::Stack(next_stack_offset));
-                    next_stack_offset += 8;
-                }
-            } else {
-                // unreachable if available regs > 0, but safe fallback
-                intervals[i].loc = Some(Location::Stack(next_stack_offset));
-                next_stack_offset += 8;
-            }
-        }
-    }
-    // Collect location results of intervals
-    let mut reg_locs = HashMap::new();
-    for it in intervals {
-        reg_locs.insert(it.reg, it.loc.expect("every interval must have a loc"));
-    }
-    // Ensure 16-byte alignment for the frame
-    let frame_size = if next_stack_offset % 16 == 0 {
-        next_stack_offset
-    } else {
-        (next_stack_offset / 16 + 1) * 16
-    };
-
-    AllocResult {
-        reg_locs,
-        alloc_map,
-        frame_size,
-        promoted,
-    }
-}
-
-pub struct Codegen<'a> {
-    alloc: AllocResult,
+pub struct RiscvBackend<'a> {
+    alloc: AllocResult<PhysReg>,
     asm: &'a mut AsmBuilder,
 }
 
-impl<'a> Codegen<'a> {
-    pub fn generate(program: &Program) -> Vec<String> {
-        let mut asm = AsmBuilder::new();
+impl<'a> Backend for RiscvBackend<'a> {
+    fn generate(program: &Program) -> Vec<String> {
+        let mut asm = AsmBuilder::default();
         program.functions.iter().for_each(|func| {
-            let mut codegen = Codegen {
+            let mut codegen = RiscvBackend {
                 alloc: alloc_regs(&func.instrs, ALLOCATABLE_REGS.as_ref()),
                 asm: &mut asm,
             };
@@ -305,7 +123,9 @@ impl<'a> Codegen<'a> {
         asm.emit("  ecall");
         asm.into_vec()
     }
+}
 
+impl<'a> RiscvBackend<'a> {
     fn load_vreg(&mut self, vr: Reg, scratch: PhysReg) -> PhysReg {
         match self.alloc.reg_locs.get(&vr).expect("missing vreg loc") {
             Location::Reg(pr) => *pr,
@@ -318,7 +138,7 @@ impl<'a> Codegen<'a> {
 
     fn store_vreg(&mut self, dest: Reg, value: PhysReg) {
         match self.alloc.reg_locs.get(&dest).expect("missing vreg loc") {
-            Location::Reg(_) => {} // No-op if destination is a register
+            Location::Reg(_) => {} // No-op
             Location::Stack(off) => {
                 self.asm.emit(&format!("  sw {}, {}(sp)", value, off));
             }
@@ -342,7 +162,7 @@ impl<'a> Codegen<'a> {
     fn load_vreg_for_write(&mut self, dest: Reg, scratch: PhysReg) -> PhysReg {
         match self.alloc.reg_locs.get(&dest).expect("missing dest loc") {
             Location::Reg(pr) => *pr,
-            Location::Stack(_) => scratch, // If dest is on stack, use scratch reg
+            Location::Stack(_) => scratch,
         }
     }
 
@@ -426,13 +246,11 @@ impl<'a> Codegen<'a> {
                 else_label,
             } => {
                 let cond = self.load_operand(cond, s1);
-                // logic: if cond != 0, goto then. else goto else.
                 self.asm.emit(&format!("  bnez {}, {}", cond, then_label));
                 self.asm.emit(&format!("  j {}", else_label));
             }
             Instr::Load { des, addr } => {
                 if self.alloc.promoted.contains(addr) {
-                    // addr is now the value (register). Move it to des.
                     let val_pr = self.load_vreg(*addr, s1);
                     let des_pr = self.load_vreg_for_write(*des, s2);
                     if val_pr != des_pr {
@@ -448,7 +266,6 @@ impl<'a> Codegen<'a> {
             }
             Instr::Store { src, addr } => {
                 if self.alloc.promoted.contains(addr) {
-                    // addr is now the value register. Move src to it.
                     let src_pr = self.load_operand(src, s1);
                     let addr_pr = self.load_vreg_for_write(*addr, s2);
                     if src_pr != addr_pr {
@@ -470,16 +287,15 @@ impl<'a> Codegen<'a> {
                 }
             }
             Instr::BinaryOp { .. } => self.emit_binary_op(instr),
-            Instr::Alloc { des, size: _ } => {
+            Instr::Alloc { des, .. } => {
                 if !self.alloc.promoted.contains(des) {
                     let offset = *self.alloc.alloc_map.get(des).expect("alloc missing");
                     let des_pr = self.load_vreg_for_write(*des, s2);
                     self.asm.emit(&format!("  addi {}, sp, {}", des_pr, offset));
                     self.store_vreg(*des, des_pr);
                 }
-                // If promoted, des is a register. We don't initialize it here.
-                // It will be initialized by the subsequent Store (if valid program).
             }
         }
     }
 }
+
