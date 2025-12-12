@@ -5,6 +5,9 @@ pub enum Token {
     Let,
     If,
     Else,
+    For,
+    While,
+    In,
     Return,
 
     // Identifiers and literals
@@ -26,7 +29,9 @@ pub enum Token {
     Assign, // =
     Colon,  // :
     Semi,   // ;
+    Dot,    // .
     Arrow,  // ->
+    DotDot, // ..
     LParen, // (
     RParen, // )
     LBrace, // {
@@ -65,6 +70,7 @@ impl Lexer {
             ':' => Token::Colon,
             ';' => Token::Semi,
             '%' => Token::Mod,
+            '.' => self.match_next('.', Token::DotDot, Token::Dot),
             '-' => self.match_next('>', Token::Arrow, Token::Min),
             '=' => self.match_next('=', Token::Eq, Token::Assign),
             '<' => self.match_next('=', Token::Le, Token::Lt),
@@ -79,6 +85,9 @@ impl Lexer {
                     "let" => Token::Let,
                     "if" => Token::If,
                     "else" => Token::Else,
+                    "for" => Token::For,
+                    "while" => Token::While,
+                    "in" => Token::In,
                     "return" => Token::Return,
                     _ => Token::Ident(ident),
                 }

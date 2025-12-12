@@ -27,7 +27,7 @@ impl Parser {
         // TODO: Support args
         self.expect(Token::LParen);
         self.expect(Token::RParen);
-        self.expect(Token::Arrow);
+        self.expect(Token::Colon);
         let return_type = self.consume_ident();
         self.expect(Token::LBrace);
         let body = self.parse_block();
@@ -112,6 +112,29 @@ impl Parser {
                     }
                 }
             }
+            Token::For => {
+                self.expect(Token::LParen);
+                let iter = self.parse_expr();
+                self.expect(Token::In);
+                let range = self.parse_expr();
+                self.expect(Token::RParen);
+                let body = Box::new(self.parse_stmt());
+                Stmt::For { iter, range, body }
+            }
+            Token::While => {
+                self.expect(Token::LParen);
+                let cond = self.parse_expr();
+                self.expect(Token::RParen);
+                let body = Box::new(self.parse_stmt());
+                Stmt::While { cond, body }
+            }
+            Token::Ident(name) => {
+                let name = name.clone();
+                self.expect(Token::Assign);
+                let value = self.parse_expr();
+                self.expect(Token::Semi);
+                Stmt::Assign { name, value }
+            }
             _ => panic!("Unexpected token in statement: {:?}", self.peek()),
         }
     }
@@ -130,6 +153,7 @@ impl Parser {
             Token::Gt => self.build_binary_op(left, BinaryOp::Gt),
             Token::Ge => self.build_binary_op(left, BinaryOp::Ge),
             Token::Mod => self.build_binary_op(left, BinaryOp::Mod),
+            Token::DotDot => self.build_range_expr(left),
             _ => left,
         }
     }
@@ -149,6 +173,15 @@ impl Parser {
             left: Box::new(left),
             op,
             right: Box::new(right),
+        }
+    }
+
+    fn build_range_expr(&mut self, start: Expr) -> Expr {
+        self.advance();
+        let end = self.parse_primary();
+        Expr::Range {
+            start: Box::new(start),
+            end: Box::new(end),
         }
     }
 }

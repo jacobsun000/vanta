@@ -9,6 +9,10 @@ pub enum Expr {
         op: BinaryOp,
         right: Box<Expr>,
     },
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -18,10 +22,23 @@ pub enum Stmt {
         ty: String,
         value: Expr,
     },
+    Assign {
+        name: String,
+        value: Expr,
+    },
     If {
         cond: Expr,
         then_body: Box<Stmt>,
         else_body: Option<Box<Stmt>>,
+    },
+    For {
+        iter: Expr,
+        range: Expr,
+        body: Box<Stmt>,
+    },
+    While {
+        cond: Expr,
+        body: Box<Stmt>,
     },
     Return(Expr),
     Block(Vec<Stmt>),

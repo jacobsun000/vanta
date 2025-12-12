@@ -1,3 +1,4 @@
+use crate::common::BinaryOp;
 use crate::frontend::ast::{self};
 use crate::ir::{self};
 use std::collections::HashMap;
@@ -64,6 +65,17 @@ impl Generator {
                     addr: addr_reg,
                 });
             }
+            ast::Stmt::Assign { name, value } => {
+                let val = self.gen_expr(value, output);
+                let addr_reg = *self
+                    .symbols
+                    .get(name)
+                    .unwrap_or_else(|| panic!("Undefined variable {}", name));
+                output.push(ir::Instr::Store {
+                    src: val,
+                    addr: addr_reg,
+                });
+            }
             ast::Stmt::Return(expr) => {
                 let val = self.gen_expr(expr, output);
                 output.push(ir::Instr::Ret(Some(val)));
@@ -95,6 +107,88 @@ impl Generator {
                 }
                 output.push(ir::Instr::Label(end_label));
             }
+            ast::Stmt::For { iter, range, body } => {
+                let start_label = self.new_label();
+                let body_label = self.new_label();
+                let end_label = self.new_label();
+                let (start, end) = if let ast::Expr::Range { start, end } = range {
+                    (start, end)
+                } else {
+                    unreachable!()
+                };
+                // Init iter ident
+                self.gen_stmt(
+                    &ast::Stmt::Let {
+                        name: if let ast::Expr::Variable(name) = iter {
+                            name.clone()
+                        } else {
+                            panic!("Iterator must be a variable");
+                        },
+                        ty: "i32".to_string(), // TODO: Type inference for range iter
+                        value: (**start).clone(),
+                    },
+                    output,
+                );
+                output.push(ir::Instr::Label(start_label));
+
+                // Condition
+                let cond_val = self.gen_expr(
+                    &ast::Expr::BinaryOp {
+                        left: Box::new(iter.clone()),
+                        op: BinaryOp::Lt,
+                        right: end.clone(),
+                    },
+                    output,
+                );
+                output.push(ir::Instr::Branch {
+                    cond: cond_val,
+                    then_label: body_label,
+                    else_label: end_label,
+                });
+
+                output.push(ir::Instr::Label(body_label));
+                self.gen_stmt(body, output);
+
+                // Increment
+                let iter_ident = if let ast::Expr::Variable(name) = iter {
+                    name.clone()
+                } else {
+                    panic!("Iterator must be a variable");
+                };
+                self.gen_stmt(
+                    &ast::Stmt::Let {
+                        name: iter_ident,
+                        ty: "i32".to_string(), // TODO: Type inference for range iter
+                        value: ast::Expr::BinaryOp {
+                            left: Box::new(iter.clone()),
+                            op: BinaryOp::Add,
+                            right: Box::new(ast::Expr::Number(1)),
+                        },
+                    },
+                    output,
+                );
+                output.push(ir::Instr::Jump(start_label));
+                output.push(ir::Instr::Label(end_label));
+            }
+            ast::Stmt::While { cond, body } => {
+                let start_label = self.new_label();
+                let body_label = self.new_label();
+                let end_label = self.new_label();
+
+                output.push(ir::Instr::Label(start_label));
+                let cond_val = self.gen_expr(cond, output);
+                output.push(ir::Instr::Branch {
+                    cond: cond_val,
+                    then_label: body_label,
+                    else_label: end_label,
+                });
+
+                output.push(ir::Instr::Label(body_label));
+                self.gen_stmt(body, output);
+                output.push(ir::Instr::Jump(start_label));
+
+                output.push(ir::Instr::Label(end_label));
+            }
             ast::Stmt::Block(stmts) => {
                 for s in stmts {
                     self.gen_stmt(s, output);
@@ -121,15 +215,16 @@ impl Generator {
             ast::Expr::BinaryOp { left, op, right } => {
                 let lhs = self.gen_expr(left, output);
                 let rhs = self.gen_expr(right, output);
-                let dest = self.new_reg();
+                let des = self.new_reg();
                 output.push(ir::Instr::BinaryOp {
                     op: *op,
-                    des: dest,
+                    des,
                     lhs,
                     rhs,
                 });
-                ir::Operand::Reg(dest)
+                ir::Operand::Reg(des)
             }
+            ast::Expr::Range { .. } => unreachable!(),
         }
     }
 }

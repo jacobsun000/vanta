@@ -1,11 +1,10 @@
-fn main() -> i32 {
-    let a: i32 = 20;
-    let b: i32 = 22;
-    if (a > b) {
-        return 2;
-    } else if (a == b) {
-        return 0;
-    } else {
-        return 1;
+fn main(): i32 {
+    let a: i32 = 0;
+
+    for (i in 1..5) {
+        if (i % 2) {
+            a = a + 1;
+        }
     }
+    return a;
 }
