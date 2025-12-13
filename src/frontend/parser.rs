@@ -1,5 +1,5 @@
 use crate::backend::platform::PlatformSpec;
-use crate::common::BinaryOp;
+use crate::common::{BinaryOp, UnaryOp};
 use crate::common::types::{BuiltinType, parse_builtin};
 use crate::frontend::ast::{Expr, Function, Param, Program, Stmt};
 use crate::frontend::lexer::Token;
@@ -178,39 +178,91 @@ impl Parser {
     }
 
     fn parse_expr(&mut self) -> Expr {
-        self.parse_range()
+        self.parse_logical_or()
     }
 
-    fn parse_range(&mut self) -> Expr {
-        let start = self.parse_comparison();
-        if *self.peek() == Token::DotDot {
+    fn parse_logical_or(&mut self) -> Expr {
+        let mut expr = self.parse_logical_and();
+        while *self.peek() == Token::Or {
             self.advance();
-            let end = self.parse_comparison();
-            Expr::Range {
-                start: Box::new(start),
-                end: Box::new(end),
-            }
-        } else {
-            start
+            let right = self.parse_logical_and();
+            expr = Expr::BinaryOp {
+                left: Box::new(expr),
+                op: BinaryOp::Or,
+                right: Box::new(right),
+            };
         }
+        expr
     }
 
-    fn parse_comparison(&mut self) -> Expr {
-        let mut expr = self.parse_term();
+    fn parse_logical_and(&mut self) -> Expr {
+        let mut expr = self.parse_bitwise_or();
+        while *self.peek() == Token::And {
+            self.advance();
+            let right = self.parse_bitwise_or();
+            expr = Expr::BinaryOp {
+                left: Box::new(expr),
+                op: BinaryOp::And,
+                right: Box::new(right),
+            };
+        }
+        expr
+    }
+
+    fn parse_bitwise_or(&mut self) -> Expr {
+        let mut expr = self.parse_bitwise_xor();
+        while *self.peek() == Token::BitOr {
+            self.advance();
+            let right = self.parse_bitwise_xor();
+            expr = Expr::BinaryOp {
+                left: Box::new(expr),
+                op: BinaryOp::BitOr,
+                right: Box::new(right),
+            };
+        }
+        expr
+    }
+
+    fn parse_bitwise_xor(&mut self) -> Expr {
+        let mut expr = self.parse_bitwise_and();
+        while *self.peek() == Token::BitXor {
+            self.advance();
+            let right = self.parse_bitwise_and();
+            expr = Expr::BinaryOp {
+                left: Box::new(expr),
+                op: BinaryOp::BitXor,
+                right: Box::new(right),
+            };
+        }
+        expr
+    }
+
+    fn parse_bitwise_and(&mut self) -> Expr {
+        let mut expr = self.parse_equality();
+        while *self.peek() == Token::BitAnd {
+            self.advance();
+            let right = self.parse_equality();
+            expr = Expr::BinaryOp {
+                left: Box::new(expr),
+                op: BinaryOp::BitAnd,
+                right: Box::new(right),
+            };
+        }
+        expr
+    }
+
+    fn parse_equality(&mut self) -> Expr {
+        let mut expr = self.parse_comparison();
         loop {
             let op = match self.peek() {
-                Token::Lt => Some(BinaryOp::Lt),
-                Token::Le => Some(BinaryOp::Le),
-                Token::Ne => Some(BinaryOp::Ne),
                 Token::Eq => Some(BinaryOp::Eq),
-                Token::Gt => Some(BinaryOp::Gt),
-                Token::Ge => Some(BinaryOp::Ge),
+                Token::Ne => Some(BinaryOp::Ne),
                 _ => None,
             };
 
             if let Some(op) = op {
                 self.advance();
-                let right = self.parse_term();
+                let right = self.parse_comparison();
                 expr = Expr::BinaryOp {
                     left: Box::new(expr),
                     op,
@@ -221,6 +273,70 @@ impl Parser {
             }
         }
         expr
+    }
+
+    fn parse_comparison(&mut self) -> Expr {
+        let mut expr = self.parse_shift();
+        loop {
+            let op = match self.peek() {
+                Token::Lt => Some(BinaryOp::Lt),
+                Token::Le => Some(BinaryOp::Le),
+                Token::Gt => Some(BinaryOp::Gt),
+                Token::Ge => Some(BinaryOp::Ge),
+                _ => None,
+            };
+
+            if let Some(op) = op {
+                self.advance();
+                let right = self.parse_shift();
+                expr = Expr::BinaryOp {
+                    left: Box::new(expr),
+                    op,
+                    right: Box::new(right),
+                };
+            } else {
+                break;
+            }
+        }
+        expr
+    }
+
+    fn parse_shift(&mut self) -> Expr {
+        let mut expr = self.parse_range();
+        loop {
+            let op = match self.peek() {
+                Token::Shl => Some(BinaryOp::Shl),
+                Token::Shr => Some(BinaryOp::Shr),
+                _ => None,
+            };
+
+            if let Some(op) = op {
+                self.advance();
+                let right = self.parse_range();
+                expr = Expr::BinaryOp {
+                    left: Box::new(expr),
+                    op,
+                    right: Box::new(right),
+                };
+            } else {
+                break;
+            }
+        }
+        expr
+    }
+
+    fn parse_range(&mut self) -> Expr {
+        let start = self.parse_term();
+        if *self.peek() == Token::DotDot {
+            self.advance();
+            let end = self.parse_term();
+            Expr::Range {
+                start: Box::new(start),
+                end: Box::new(end),
+            }
+        } else {
+            start
+        }
     }
 
     fn parse_term(&mut self) -> Expr {
@@ -279,10 +395,25 @@ impl Parser {
             Token::Min => {
                 self.advance();
                 let expr = self.parse_unary();
-                Expr::BinaryOp {
-                    left: Box::new(Expr::Number(0)),
-                    op: BinaryOp::Sub,
-                    right: Box::new(expr),
+                Expr::UnaryOp {
+                    op: UnaryOp::Neg,
+                    expr: Box::new(expr),
+                }
+            }
+            Token::Not => {
+                self.advance();
+                let expr = self.parse_unary();
+                Expr::UnaryOp {
+                    op: UnaryOp::Not,
+                    expr: Box::new(expr),
+                }
+            }
+            Token::BitNot => {
+                self.advance();
+                let expr = self.parse_unary();
+                Expr::UnaryOp {
+                    op: UnaryOp::BitNot,
+                    expr: Box::new(expr),
                 }
             }
             _ => self.parse_postfix(),

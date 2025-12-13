@@ -1,4 +1,5 @@
 pub use crate::common::BinaryOp;
+pub use crate::common::UnaryOp;
 pub use crate::common::types::BuiltinType;
 
 #[derive(Debug, Clone)]
@@ -9,6 +10,10 @@ pub enum Expr {
         left: Box<Expr>,
         op: BinaryOp,
         right: Box<Expr>,
+    },
+    UnaryOp {
+        op: UnaryOp,
+        expr: Box<Expr>,
     },
     Range {
         start: Box<Expr>,

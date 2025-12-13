@@ -1,6 +1,6 @@
 use crate::backend::platform::PlatformSpec;
 use crate::backend::{AsmBuilder, Backend};
-use crate::common::BinaryOp;
+use crate::common::{BinaryOp, UnaryOp};
 use crate::common::types::{BuiltinType, IntWidth, Signedness};
 use crate::ir::regalloc::{AllocResult, Location, alloc_regs};
 use crate::ir::{Instr, Operand, Program, Reg};
@@ -285,8 +285,35 @@ impl<'a> RiscvBackend<'a> {
                 self.emit(&format!("  sub {}, {}, {}", temp, lhs, rhs));
                 self.emit(&format!("  snez {}, {}", dst, temp));
             }
+            BinaryOp::BitAnd => self.emit(&format!("  and {}, {}, {}", dst, lhs, rhs)),
+            BinaryOp::BitOr => self.emit(&format!("  or {}, {}, {}", dst, lhs, rhs)),
+            BinaryOp::BitXor => self.emit(&format!("  xor {}, {}, {}", dst, lhs, rhs)),
+            BinaryOp::Shl => self.emit(&format!("  sll {}, {}, {}", dst, lhs, rhs)),
+            BinaryOp::Shr => match signed {
+                Signedness::Signed => self.emit(&format!("  sra {}, {}, {}", dst, lhs, rhs)),
+                Signedness::Unsigned => self.emit(&format!("  srl {}, {}, {}", dst, lhs, rhs)),
+            },
+            // Logic And/Or are handled via control flow in IR gen, should not appear here
+            BinaryOp::And | BinaryOp::Or => unreachable!("Logical ops should be desugared"),
         }
         self.store_vreg(dst_vr, dst);
+    }
+
+    fn emit_unary_op(&mut self, instr: &Instr) {
+         let (op, dst, src) = match instr {
+             Instr::UnaryOp { op, dst, src, .. } => (op, dst, src),
+             _ => unreachable!(),
+         };
+         let dst_vr = *dst;
+         let src_reg = self.load_operand(src, PhysReg::T0);
+         let dst_reg = self.load_vreg_for_write(*dst, PhysReg::T1);
+
+         match op {
+             UnaryOp::Neg => self.emit(&format!("  neg {}, {}", dst_reg, src_reg)),
+             UnaryOp::Not => self.emit(&format!("  seqz {}, {}", dst_reg, src_reg)), // !x == (x == 0)
+             UnaryOp::BitNot => self.emit(&format!("  not {}, {}", dst_reg, src_reg)),
+         }
+         self.store_vreg(dst_vr, dst_reg);
     }
 
     fn emit_instr(&mut self, instr: &Instr) {
@@ -431,6 +458,7 @@ impl<'a> RiscvBackend<'a> {
                 self.emit_epilogue();
             }
             Instr::BinaryOp { .. } => self.emit_binary_op(instr),
+            Instr::UnaryOp { .. } => self.emit_unary_op(instr),
             Instr::Alloc { dst, .. } => {
                 if !self.alloc.promoted.contains(dst) {
                     let offset = *self.alloc.alloc_map.get(dst).expect("alloc missing");

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::backend::platform::PlatformSpec;
-use crate::common::BinaryOp;
+use crate::common::{BinaryOp, UnaryOp};
 use crate::common::types::{BuiltinType, Signedness};
 use crate::frontend::ast::{Expr, Function, Param, Program, Stmt};
 
@@ -162,6 +162,7 @@ impl<'a> TypeChecker<'a> {
             }
             Expr::Variable(name) => ExprTy::Concrete(self.lookup_var(name)),
             Expr::BinaryOp { left, op, right } => self.check_binary_op(left, *op, right, expected),
+            Expr::UnaryOp { op, expr } => self.check_unary_op(*op, expr, expected),
             Expr::Range { .. } => panic!("Range should be handled in statements"),
             Expr::Call { name, args } => {
                 let sig = self
@@ -187,6 +188,35 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    fn check_unary_op(
+        &mut self,
+        op: UnaryOp,
+        expr: &Expr,
+        expected: Option<BuiltinType>,
+    ) -> ExprTy {
+        match op {
+            UnaryOp::Neg => {
+                let ty = self.check_expr(expr, expected);
+                match ty.concrete() {
+                    BuiltinType::Int { .. } | BuiltinType::F32 | BuiltinType::F64 => ty,
+                    _ => panic!("Unary negation only supported for numeric types"),
+                }
+            }
+            UnaryOp::Not => {
+                let ty = self.check_expr(expr, Some(BuiltinType::Bool));
+                self.expect_type(ty, BuiltinType::Bool);
+                ExprTy::Concrete(BuiltinType::Bool)
+            }
+            UnaryOp::BitNot => {
+                let ty = self.check_expr(expr, expected);
+                if !matches!(ty.concrete(), BuiltinType::Int { .. }) {
+                    panic!("Bitwise not only supported for integers");
+                }
+                ty
+            }
+        }
+    }
+
     fn check_binary_op(
         &mut self,
         left: &Expr,
@@ -194,7 +224,28 @@ impl<'a> TypeChecker<'a> {
         right: &Expr,
         expected: Option<BuiltinType>,
     ) -> ExprTy {
+        // Special case for logical AND/OR: both sides must be bool
+        if matches!(op, BinaryOp::And | BinaryOp::Or) {
+            let lhs_ty = self.check_expr(left, Some(BuiltinType::Bool));
+            self.expect_type(lhs_ty, BuiltinType::Bool);
+            let rhs_ty = self.check_expr(right, Some(BuiltinType::Bool));
+            self.expect_type(rhs_ty, BuiltinType::Bool);
+            return ExprTy::Concrete(BuiltinType::Bool);
+        }
+
         let lhs_ty = self.check_expr(left, expected);
+        // Shift operations: right operand must be integer, but doesn't need to match left
+        if matches!(op, BinaryOp::Shl | BinaryOp::Shr) {
+             let rhs_ty = self.check_expr(right, None);
+             if !matches!(rhs_ty.concrete(), BuiltinType::Int { .. }) {
+                 panic!("Shift amount must be an integer");
+             }
+             if !matches!(lhs_ty.concrete(), BuiltinType::Int { .. }) {
+                 panic!("Shift target must be an integer");
+             }
+             return lhs_ty;
+        }
+
         let rhs_ty = self.check_expr(right, Some(lhs_ty.concrete()));
         let lhs_concrete = lhs_ty.concrete();
         let rhs_concrete = rhs_ty.concrete();
@@ -211,6 +262,13 @@ impl<'a> TypeChecker<'a> {
                 }
                 ExprTy::Concrete(ty)
             }
+            BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => {
+                let ty = self.unify_numeric(lhs_concrete, rhs_concrete, op);
+                if !matches!(ty, BuiltinType::Int { .. } | BuiltinType::Bool) {
+                    panic!("Bitwise operations only allowed on integers or bools");
+                }
+                ExprTy::Concrete(ty)
+            }
             BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
                 let ty = self.unify_numeric(lhs_concrete, rhs_concrete, op);
                 self.ensure_op_supported(ty, op);
@@ -221,6 +279,7 @@ impl<'a> TypeChecker<'a> {
                 self.ensure_op_supported(lhs_concrete, op);
                 ExprTy::Concrete(BuiltinType::Bool)
             }
+            _ => unreachable!(),
         }
     }
 

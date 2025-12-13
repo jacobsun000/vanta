@@ -42,11 +42,26 @@ impl PlatformSpec {
             BinaryOp::Ge,
             BinaryOp::Eq,
             BinaryOp::Ne,
+            BinaryOp::BitAnd,
+            BinaryOp::BitOr,
+            BinaryOp::BitXor,
+            BinaryOp::Shl,
+            BinaryOp::Shr,
         ]
         .into_iter()
         .collect();
 
-        let bool_ops: HashSet<BinaryOp> = [BinaryOp::Eq, BinaryOp::Ne].into_iter().collect();
+        let bool_ops: HashSet<BinaryOp> = [
+            BinaryOp::Eq,
+            BinaryOp::Ne,
+            BinaryOp::And,
+            BinaryOp::Or,
+            BinaryOp::BitAnd,
+            BinaryOp::BitOr,
+            BinaryOp::BitXor,
+        ]
+        .into_iter()
+        .collect();
 
         let float_ops: HashSet<BinaryOp> = [
             BinaryOp::Add,

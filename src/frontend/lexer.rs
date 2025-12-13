@@ -40,6 +40,19 @@ pub enum Token {
     RBrace, // }
     Comma,  // ,
 
+    // Logical
+    And,    // &&
+    Or,     // ||
+    Not,    // !
+
+    // Bitwise
+    BitAnd, // &
+    BitOr,  // |
+    BitXor, // ^
+    BitNot, // ~
+    Shl,    // <<
+    Shr,    // >>
+
     Eof,
 }
 
@@ -83,7 +96,14 @@ impl Lexer {
             '}' => Token::RBrace,
             '+' => Token::Add,
             '*' => Token::Mul,
-            '/' => Token::Div,
+            '/' => {
+                if self.peek() == Some('/') {
+                    self.consume_while(|c| c != '\n');
+                    return self.next_token();
+                } else {
+                    Token::Div
+                }
+            }
             ':' => Token::Colon,
             ';' => Token::Semi,
             ',' => Token::Comma,
@@ -91,9 +111,19 @@ impl Lexer {
             '.' => self.match_next('.', Token::DotDot, Token::Dot),
             '-' => self.match_next('>', Token::Arrow, Token::Min),
             '=' => self.match_next('=', Token::Eq, Token::Assign),
-            '<' => self.match_next('=', Token::Le, Token::Lt),
-            '>' => self.match_next('=', Token::Ge, Token::Gt),
-            '!' => self.match_next('=', Token::Ne, Token::Eof), // TODO: Not operator
+            '<' => {
+                let inner = self.match_next('<', Token::Shl, Token::Lt);
+                self.match_next('=', Token::Le, inner)
+            }
+            '>' => {
+                let inner = self.match_next('>', Token::Shr, Token::Gt);
+                self.match_next('=', Token::Ge, inner)
+            }
+            '!' => self.match_next('=', Token::Ne, Token::Not),
+            '&' => self.match_next('&', Token::And, Token::BitAnd),
+            '|' => self.match_next('|', Token::Or, Token::BitOr),
+            '^' => Token::BitXor,
+            '~' => Token::BitNot,
             c if c.is_ascii_alphabetic() || c == '_' => {
                 let mut ident = String::new();
                 ident.push(c);

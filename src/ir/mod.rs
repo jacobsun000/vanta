@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::common::BinaryOp;
+use crate::common::{BinaryOp, UnaryOp};
 use crate::common::types::BuiltinType;
 
 pub mod analysis;
@@ -28,6 +28,13 @@ pub enum Instr {
         dst: Reg,
         lhs: Operand,
         rhs: Operand,
+    },
+
+    UnaryOp {
+        op: UnaryOp,
+        ty: BuiltinType,
+        dst: Reg,
+        src: Operand,
     },
 
     Label(Label),
@@ -113,6 +120,9 @@ impl Instr {
                 lhs.uses(f);
                 rhs.uses(f);
             }
+            Instr::UnaryOp { src, .. } => {
+                src.uses(f);
+            }
             Instr::Load { addr, .. } => {
                 f(*addr);
             }
@@ -137,6 +147,9 @@ impl Instr {
     pub fn defs(&self, f: &mut impl FnMut(Reg)) {
         match self {
             Instr::BinaryOp { dst, .. } => {
+                f(*dst);
+            }
+            Instr::UnaryOp { dst, .. } => {
                 f(*dst);
             }
             Instr::Alloc { dst, .. } => {
@@ -184,6 +197,9 @@ impl fmt::Display for Instr {
                 op, dst, lhs, rhs, ..
             } => {
                 write!(f, "{} = {} {}, {}", dst, op, lhs, rhs)
+            }
+            Instr::UnaryOp { op, dst, src, .. } => {
+                write!(f, "{} = {} {}", dst, op, src)
             }
             Instr::Alloc { dst, size } => {
                 write!(f, "{} = alloc {}", dst, size)

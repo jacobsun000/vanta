@@ -1,5 +1,5 @@
 use crate::backend::platform::PlatformSpec;
-use crate::common::BinaryOp;
+use crate::common::{BinaryOp, UnaryOp};
 use crate::common::types::{BuiltinType, IntWidth, Signedness};
 use crate::frontend::ast::{self};
 use crate::ir::{self, IrBuilder, typeck::TypeChecker};
@@ -331,6 +331,108 @@ impl<'a> Generator<'a> {
                 (ir::Operand::Reg(val_reg), var.ty)
             }
             ast::Expr::BinaryOp { left, op, right } => {
+                // Short-circuiting logic for logical operators
+                if *op == BinaryOp::And {
+                    let false_label = self.new_label();
+                    let merge_label = self.new_label();
+                    let result_addr = self.new_reg();
+
+                    // Allocate temporary variable for result
+                    self.emit(ir::Instr::Alloc {
+                        dst: result_addr,
+                        size: 1, // bool is 1 byte
+                    });
+
+                    // Evaluate LHS
+                    let (lhs_val, _) = self.gen_expr(left, Some(BuiltinType::Bool));
+                    
+                    // If LHS is false, jump to false label (short-circuit)
+                    let check_rhs_label = self.new_label();
+                    self.emit(ir::Instr::Branch {
+                        cond: lhs_val,
+                        then_label: check_rhs_label,
+                        else_label: false_label,
+                    });
+
+                    // Evaluate RHS (only if LHS is true)
+                    self.emit(ir::Instr::Label(check_rhs_label));
+                    let (rhs_val, _) = self.gen_expr(right, Some(BuiltinType::Bool));
+                    self.emit(ir::Instr::Store {
+                        src: rhs_val,
+                        addr: result_addr,
+                        ty: BuiltinType::Bool,
+                    });
+                    self.emit(ir::Instr::Jump(merge_label));
+
+                    // False label: store false
+                    self.emit(ir::Instr::Label(false_label));
+                    self.emit(ir::Instr::Store {
+                        src: ir::Operand::Imm(0), // false
+                        addr: result_addr,
+                        ty: BuiltinType::Bool,
+                    });
+                    self.emit(ir::Instr::Jump(merge_label));
+
+                    // Merge point
+                    self.emit(ir::Instr::Label(merge_label));
+                    let result_reg = self.new_reg();
+                    self.emit(ir::Instr::Load {
+                        dst: result_reg,
+                        addr: result_addr,
+                        ty: BuiltinType::Bool,
+                    });
+                    return (ir::Operand::Reg(result_reg), BuiltinType::Bool);
+                } else if *op == BinaryOp::Or {
+                    let true_label = self.new_label();
+                    let merge_label = self.new_label();
+                    let result_addr = self.new_reg();
+
+                    self.emit(ir::Instr::Alloc {
+                        dst: result_addr,
+                        size: 1,
+                    });
+
+                    // Evaluate LHS
+                    let (lhs_val, _) = self.gen_expr(left, Some(BuiltinType::Bool));
+                    
+                    // If LHS is true, jump to true label (short-circuit)
+                    let check_rhs_label = self.new_label();
+                    self.emit(ir::Instr::Branch {
+                        cond: lhs_val,
+                        then_label: true_label,
+                        else_label: check_rhs_label,
+                    });
+
+                    // Evaluate RHS (only if LHS is false)
+                    self.emit(ir::Instr::Label(check_rhs_label));
+                    let (rhs_val, _) = self.gen_expr(right, Some(BuiltinType::Bool));
+                    self.emit(ir::Instr::Store {
+                        src: rhs_val,
+                        addr: result_addr,
+                        ty: BuiltinType::Bool,
+                    });
+                    self.emit(ir::Instr::Jump(merge_label));
+
+                    // True label: store true
+                    self.emit(ir::Instr::Label(true_label));
+                    self.emit(ir::Instr::Store {
+                        src: ir::Operand::Imm(1), // true
+                        addr: result_addr,
+                        ty: BuiltinType::Bool,
+                    });
+                    self.emit(ir::Instr::Jump(merge_label));
+
+                    // Merge point
+                    self.emit(ir::Instr::Label(merge_label));
+                    let result_reg = self.new_reg();
+                    self.emit(ir::Instr::Load {
+                        dst: result_reg,
+                        addr: result_addr,
+                        ty: BuiltinType::Bool,
+                    });
+                    return (ir::Operand::Reg(result_reg), BuiltinType::Bool);
+                }
+
                 let lhs_expected = match op {
                     BinaryOp::Lt
                     | BinaryOp::Le
@@ -341,8 +443,13 @@ impl<'a> Generator<'a> {
                     _ => expected,
                 };
                 let (lhs, lhs_ty) = self.gen_expr(left, lhs_expected);
-                let (rhs, rhs_ty) = self.gen_expr(right, Some(lhs_ty));
-                assert_eq!(lhs_ty, rhs_ty, "Mismatched operand types during codegen");
+                let (rhs, rhs_ty) = self.gen_expr(right, if matches!(op, BinaryOp::Shl | BinaryOp::Shr) { None } else { Some(lhs_ty) });
+                
+                // For shift ops, types don't need to match
+                if !matches!(op, BinaryOp::Shl | BinaryOp::Shr) {
+                     assert_eq!(lhs_ty, rhs_ty, "Mismatched operand types during codegen");
+                }
+                
                 let operand_ty = lhs_ty;
                 let op_result_ty = match op {
                     BinaryOp::Lt
@@ -362,6 +469,20 @@ impl<'a> Generator<'a> {
                     rhs,
                 });
                 (ir::Operand::Reg(dst), op_result_ty)
+            }
+            ast::Expr::UnaryOp { op, expr } => {
+                 let (operand, operand_ty) = match op {
+                     UnaryOp::Not => self.gen_expr(expr, Some(BuiltinType::Bool)),
+                     UnaryOp::BitNot | UnaryOp::Neg => self.gen_expr(expr, expected),
+                 };
+                 let dst = self.new_reg();
+                 self.emit(ir::Instr::UnaryOp {
+                     op: *op,
+                     ty: operand_ty,
+                     dst,
+                     src: operand,
+                 });
+                 (ir::Operand::Reg(dst), operand_ty)
             }
             ast::Expr::Range { .. } => unreachable!(),
             ast::Expr::Call { name, args } => {
