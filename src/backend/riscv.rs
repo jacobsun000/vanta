@@ -442,3 +442,206 @@ impl<'a> RiscvBackend<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::types::{IntWidth, Signedness};
+    use crate::ir::{Function, Label};
+
+    #[test]
+    fn test_allocatable_regs_correctness() {
+        // Verify allocatable registers don't include special-purpose ones
+        assert!(!ALLOCATABLE_REGS.contains(&PhysReg::Zero), "Zero register should not be allocatable");
+        assert!(!ALLOCATABLE_REGS.contains(&PhysReg::Sp), "Stack pointer should not be allocatable");
+        assert!(!ALLOCATABLE_REGS.contains(&PhysReg::Ra), "Return address should not be allocatable");
+
+        // Should include argument registers
+        assert!(ALLOCATABLE_REGS.contains(&PhysReg::A0), "A0 should be allocatable");
+        assert!(ALLOCATABLE_REGS.len() > 5, "Should have sufficient allocatable registers");
+    }
+
+    #[test]
+    fn test_signedness_handling() {
+        let platform = PlatformSpec::riscv64();
+
+        // Signed division
+        let signed_prog = Program {
+            functions: vec![Function {
+                name: "test".to_string(),
+                instrs: vec![
+                    Instr::BinaryOp {
+                        op: BinaryOp::Div,
+                        ty: BuiltinType::Int { width: IntWidth::W32, signed: Signedness::Signed },
+                        dst: Reg(0),
+                        lhs: Operand::Imm(10),
+                        rhs: Operand::Imm(2),
+                    },
+                    Instr::Ret(Some(Operand::Reg(Reg(0)))),
+                ],
+            }],
+        };
+        let signed_asm = RiscvBackend::generate(&signed_prog, &platform);
+
+        // Unsigned division
+        let unsigned_prog = Program {
+            functions: vec![Function {
+                name: "test".to_string(),
+                instrs: vec![
+                    Instr::BinaryOp {
+                        op: BinaryOp::Div,
+                        ty: BuiltinType::Int { width: IntWidth::W32, signed: Signedness::Unsigned },
+                        dst: Reg(0),
+                        lhs: Operand::Imm(10),
+                        rhs: Operand::Imm(2),
+                    },
+                    Instr::Ret(Some(Operand::Reg(Reg(0)))),
+                ],
+            }],
+        };
+        let unsigned_asm = RiscvBackend::generate(&unsigned_prog, &platform);
+
+        // Verify different instructions for signed vs unsigned
+        assert!(signed_asm.iter().any(|l| l.contains("div ")), "Signed should use div");
+        assert!(unsigned_asm.iter().any(|l| l.contains("divu")), "Unsigned should use divu");
+    }
+
+    #[test]
+    fn test_control_flow_labels() {
+        let platform = PlatformSpec::riscv64();
+        let program = Program {
+            functions: vec![Function {
+                name: "test".to_string(),
+                instrs: vec![
+                    Instr::Branch {
+                        cond: Operand::Reg(Reg(0)),
+                        then_label: Label(1),
+                        else_label: Label(2),
+                    },
+                    Instr::Label(Label(1)),
+                    Instr::Jump(Label(3)),
+                    Instr::Label(Label(2)),
+                    Instr::Label(Label(3)),
+                    Instr::Ret(None),
+                ],
+            }],
+        };
+
+        let asm = RiscvBackend::generate(&program, &platform);
+
+        // All labels should appear exactly once
+        assert_eq!(asm.iter().filter(|l| l.contains(".L1:")).count(), 1);
+        assert_eq!(asm.iter().filter(|l| l.contains(".L2:")).count(), 1);
+        assert_eq!(asm.iter().filter(|l| l.contains(".L3:")).count(), 1);
+    }
+
+    #[test]
+    fn test_calling_convention() {
+        let platform = PlatformSpec::riscv64();
+        let program = Program {
+            functions: vec![Function {
+                name: "test".to_string(),
+                instrs: vec![
+                    Instr::Param { idx: 0, dst: Reg(0), ty: BuiltinType::Int { width: IntWidth::W32, signed: Signedness::Signed } },
+                    Instr::Param { idx: 1, dst: Reg(1), ty: BuiltinType::Int { width: IntWidth::W32, signed: Signedness::Signed } },
+                    Instr::BinaryOp {
+                        op: BinaryOp::Add,
+                        ty: BuiltinType::Int { width: IntWidth::W32, signed: Signedness::Signed },
+                        dst: Reg(2),
+                        lhs: Operand::Reg(Reg(0)),
+                        rhs: Operand::Reg(Reg(1)),
+                    },
+                    Instr::Ret(Some(Operand::Reg(Reg(2)))),
+                ],
+            }],
+        };
+
+        let asm = RiscvBackend::generate(&program, &platform);
+
+        // Parameters come from a0, a1 (argument registers)
+        // Result goes to a0 (return register)
+        // Prologue and epilogue should be present
+        assert!(asm.iter().any(|l| l.contains("# Prologue")));
+        assert!(asm.iter().any(|l| l.contains("# Epilogue")));
+        assert!(asm.iter().any(|l| l.trim() == "ret"));
+    }
+
+    #[test]
+    fn test_start_section_correctness() {
+        let platform = PlatformSpec::riscv64();
+        let program = Program {
+            functions: vec![Function {
+                name: "main".to_string(),
+                instrs: vec![Instr::Ret(Some(Operand::Imm(42)))],
+            }],
+        };
+
+        let asm = RiscvBackend::generate(&program, &platform);
+
+        // _start should: call main, move result to a0, exit via syscall
+        let start_idx = asm.iter().position(|l| l.contains("_start:")).expect("Missing _start");
+        let after_start: Vec<_> = asm.iter().skip(start_idx).take(10).collect();
+
+        assert!(after_start.iter().any(|l| l.contains("call main")), "Missing call to main");
+        assert!(after_start.iter().any(|l| l.contains("li a7, 93")), "Missing exit syscall number");
+        assert!(after_start.iter().any(|l| l.contains("ecall")), "Missing ecall instruction");
+    }
+
+    #[test]
+    fn test_all_arithmetic_ops_generate() {
+        let platform = PlatformSpec::riscv64();
+
+        let ops = vec![
+            (BinaryOp::Add, "add"),
+            (BinaryOp::Sub, "sub"),
+            (BinaryOp::Mul, "mul"),
+        ];
+
+        for (op, expected_instr) in ops {
+            let program = Program {
+                functions: vec![Function {
+                    name: "test".to_string(),
+                    instrs: vec![
+                        Instr::BinaryOp {
+                            op,
+                            ty: BuiltinType::Int { width: IntWidth::W32, signed: Signedness::Signed },
+                            dst: Reg(0),
+                            lhs: Operand::Imm(1),
+                            rhs: Operand::Imm(2),
+                        },
+                        Instr::Ret(Some(Operand::Reg(Reg(0)))),
+                    ],
+                }],
+            };
+
+            let asm = RiscvBackend::generate(&program, &platform);
+            assert!(asm.iter().any(|l| l.trim().starts_with(expected_instr)),
+                    "Missing {} instruction for {:?}", expected_instr, op);
+        }
+    }
+
+    #[test]
+    fn test_comparison_ops_generate() {
+        let platform = PlatformSpec::riscv64();
+
+        // Test that comparisons generate appropriate RISC-V instructions
+        let lt_prog = Program {
+            functions: vec![Function {
+                name: "test".to_string(),
+                instrs: vec![
+                    Instr::BinaryOp {
+                        op: BinaryOp::Lt,
+                        ty: BuiltinType::Int { width: IntWidth::W32, signed: Signedness::Signed },
+                        dst: Reg(0),
+                        lhs: Operand::Imm(1),
+                        rhs: Operand::Imm(2),
+                    },
+                    Instr::Ret(Some(Operand::Reg(Reg(0)))),
+                ],
+            }],
+        };
+
+        let asm = RiscvBackend::generate(&lt_prog, &platform);
+        assert!(asm.iter().any(|l| l.trim().starts_with("slt")), "Missing slt for less-than");
+    }
+}

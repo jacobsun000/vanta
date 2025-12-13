@@ -364,3 +364,362 @@ impl Parser {
             .unwrap_or_else(|| panic!("Unknown type '{}'", name))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::types::{IntWidth, Signedness};
+    use crate::frontend::lexer::Lexer;
+
+    fn platform() -> PlatformSpec {
+        PlatformSpec::riscv64()
+    }
+
+    fn parse_str(input: &str) -> Program {
+        let tokens = Lexer::tokenize(input);
+        Parser::parse(tokens, platform())
+    }
+
+    #[test]
+    fn test_parse_simple_function() {
+        let program = parse_str("fn main(): i32 { return 0; }");
+        assert_eq!(program.functions.len(), 1);
+        assert_eq!(program.functions[0].name, "main");
+        assert_eq!(program.functions[0].params.len(), 0);
+        assert_eq!(
+            program.functions[0].return_type,
+            BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed
+            }
+        );
+    }
+
+    #[test]
+    fn test_parse_function_with_params() {
+        let program = parse_str("fn add(x: i32, y: i32): i32 { return x; }");
+        assert_eq!(program.functions[0].params.len(), 2);
+        assert_eq!(program.functions[0].params[0].name, "x");
+        assert_eq!(
+            program.functions[0].params[0].ty,
+            BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed
+            }
+        );
+        assert_eq!(program.functions[0].params[1].name, "y");
+    }
+
+    #[test]
+    fn test_parse_let_statement() {
+        let program = parse_str("fn main(): i32 { let x: i32 = 42; return 0; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body {
+            assert_eq!(stmts.len(), 2);
+            if let Stmt::Let { name, ty, value } = &stmts[0] {
+                assert_eq!(name, "x");
+                assert_eq!(
+                    *ty,
+                    BuiltinType::Int {
+                        width: IntWidth::W32,
+                        signed: Signedness::Signed
+                    }
+                );
+                assert!(matches!(value, Expr::Number(42)));
+            } else {
+                panic!("Expected Let statement");
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_assign_statement() {
+        let program = parse_str("fn main(): i32 { let x: i32 = 0; x = 10; return x; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body {
+            assert_eq!(stmts.len(), 3);
+            if let Stmt::Assign { name, value } = &stmts[1] {
+                assert_eq!(name, "x");
+                assert!(matches!(value, Expr::Number(10)));
+            } else {
+                panic!("Expected Assign statement");
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_binary_expressions() {
+        let program = parse_str("fn main(): i32 { return 1 + 2 * 3; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body
+            && let Stmt::Return(expr) = &stmts[0]
+            && let Expr::BinaryOp { left, op, right } = expr
+        {
+            assert_eq!(*op, BinaryOp::Add);
+            assert!(matches!(**left, Expr::Number(1)));
+            assert!(matches!(**right, Expr::BinaryOp { .. }));
+        } else {
+            panic!("Expected binary expression");
+        }
+    }
+
+    #[test]
+    fn test_parse_comparison_expressions() {
+        let program = parse_str("fn main(): i32 { let x: bool = 1 < 2; return 0; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body
+            && let Stmt::Let { value, .. } = &stmts[0]
+        {
+            if let Expr::BinaryOp { op, .. } = value {
+                assert_eq!(*op, BinaryOp::Lt);
+            } else {
+                panic!("Expected comparison");
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_if_statement() {
+        let program = parse_str("fn main(): i32 { if (x < 10) { return 1; } return 0; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body {
+            if let Stmt::If {
+                cond,
+                then_body,
+                else_body,
+            } = &stmts[0]
+            {
+                assert!(matches!(cond, Expr::BinaryOp { .. }));
+                assert!(matches!(**then_body, Stmt::Block(_)));
+                assert!(else_body.is_none());
+            } else {
+                panic!("Expected If statement");
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_if_else_statement() {
+        let program = parse_str("fn main(): i32 { if (x < 10) { return 1; } else { return 0; } }");
+        if let Stmt::Block(stmts) = &program.functions[0].body {
+            if let Stmt::If {
+                cond,
+                then_body,
+                else_body,
+            } = &stmts[0]
+            {
+                assert!(matches!(cond, Expr::BinaryOp { .. }));
+                assert!(matches!(**then_body, Stmt::Block(_)));
+                assert!(else_body.is_some());
+            } else {
+                panic!("Expected If statement");
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_while_loop() {
+        let program = parse_str("fn main(): i32 { while (x > 0) { x = x - 1; } return 0; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body {
+            if let Stmt::While { cond, body } = &stmts[0] {
+                assert!(matches!(cond, Expr::BinaryOp { .. }));
+                assert!(matches!(**body, Stmt::Block(_)));
+            } else {
+                panic!("Expected While statement");
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_for_loop() {
+        let program = parse_str("fn main(): i32 { for (i in 0..10) { } return 0; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body {
+            if let Stmt::For { iter, range, body } = &stmts[0] {
+                assert!(matches!(iter, Expr::Variable(_)));
+                assert!(matches!(range, Expr::Range { .. }));
+                assert!(matches!(**body, Stmt::Block(_)));
+            } else {
+                panic!("Expected For statement");
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_range_expression() {
+        let program = parse_str("fn main(): i32 { for (i in 0..10) { } return 0; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body
+            && let Stmt::For { range, .. } = &stmts[0]
+        {
+            if let Expr::Range { start, end } = range {
+                assert!(matches!(**start, Expr::Number(0)));
+                assert!(matches!(**end, Expr::Number(10)));
+            } else {
+                panic!("Expected Range expression");
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_break_statement() {
+        let program = parse_str("fn main(): i32 { while (1 < 2) { break; } return 0; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body
+            && let Stmt::While { body, .. } = &stmts[0]
+            && let Stmt::Block(while_stmts) = &**body
+        {
+            assert!(matches!(while_stmts[0], Stmt::Break));
+        }
+    }
+
+    #[test]
+    fn test_parse_continue_statement() {
+        let program = parse_str("fn main(): i32 { while (1 < 2) { continue; } return 0; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body
+            && let Stmt::While { body, .. } = &stmts[0]
+            && let Stmt::Block(while_stmts) = &**body
+        {
+            assert!(matches!(while_stmts[0], Stmt::Continue));
+        }
+    }
+
+    #[test]
+    fn test_parse_function_call_no_args() {
+        let program = parse_str("fn main(): i32 { foo(); return 0; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body {
+            if let Stmt::Expr(Expr::Call { name, args }) = &stmts[0] {
+                assert_eq!(name, "foo");
+                assert_eq!(args.len(), 0);
+            } else {
+                panic!("Expected function call");
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_function_call_with_args() {
+        let program = parse_str("fn main(): i32 { add(1, 2); return 0; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body {
+            if let Stmt::Expr(Expr::Call { name, args }) = &stmts[0] {
+                assert_eq!(name, "add");
+                assert_eq!(args.len(), 2);
+                assert!(matches!(args[0], Expr::Number(1)));
+                assert!(matches!(args[1], Expr::Number(2)));
+            } else {
+                panic!("Expected function call");
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_nested_blocks() {
+        let program = parse_str("fn main(): i32 { { { return 0; } } }");
+        if let Stmt::Block(stmts) = &program.functions[0].body {
+            assert_eq!(stmts.len(), 1);
+            if let Stmt::Block(inner) = &stmts[0] {
+                assert_eq!(inner.len(), 1);
+                assert!(matches!(inner[0], Stmt::Block(_)));
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_unary_minus() {
+        let program = parse_str("fn main(): i32 { return -5; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body
+            && let Stmt::Return(expr) = &stmts[0]
+        {
+            if let Expr::BinaryOp { left, op, right } = expr {
+                assert_eq!(*op, BinaryOp::Sub);
+                assert!(matches!(**left, Expr::Number(0)));
+                assert!(matches!(**right, Expr::Number(5)));
+            } else {
+                panic!("Expected binary op for unary minus");
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_unary_plus() {
+        let program = parse_str("fn main(): i32 { return +5; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body
+            && let Stmt::Return(expr) = &stmts[0]
+        {
+            assert!(matches!(expr, Expr::Number(5)));
+        }
+    }
+
+    #[test]
+    fn test_parse_parenthesized_expression() {
+        let program = parse_str("fn main(): i32 { return (1 + 2) * 3; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body
+            && let Stmt::Return(expr) = &stmts[0]
+            && let Expr::BinaryOp { op, .. } = expr
+        {
+            assert_eq!(*op, BinaryOp::Mul);
+        }
+    }
+
+    #[test]
+    fn test_parse_modulo_operation() {
+        let program = parse_str("fn main(): i32 { return 10 % 3; }");
+        if let Stmt::Block(stmts) = &program.functions[0].body
+            && let Stmt::Return(expr) = &stmts[0]
+            && let Expr::BinaryOp { op, .. } = expr
+        {
+            assert_eq!(*op, BinaryOp::Mod);
+        }
+    }
+
+    #[test]
+    fn test_parse_multiple_functions() {
+        let program = parse_str(
+            "fn foo(): i32 { return 1; } fn bar(): i32 { return 2; } fn baz(): i32 { return 3; }",
+        );
+        assert_eq!(program.functions.len(), 3);
+        assert_eq!(program.functions[0].name, "foo");
+        assert_eq!(program.functions[1].name, "bar");
+        assert_eq!(program.functions[2].name, "baz");
+    }
+
+    #[test]
+    fn test_parse_different_types() {
+        let program = parse_str(
+            "fn main(): i32 { let a: i8 = 1; let b: i16 = 2; let c: i64 = 3; return 0; }",
+        );
+        if let Stmt::Block(stmts) = &program.functions[0].body {
+            if let Stmt::Let { ty, .. } = &stmts[0] {
+                assert_eq!(
+                    *ty,
+                    BuiltinType::Int {
+                        width: IntWidth::W8,
+                        signed: Signedness::Signed
+                    }
+                );
+            }
+            if let Stmt::Let { ty, .. } = &stmts[1] {
+                assert_eq!(
+                    *ty,
+                    BuiltinType::Int {
+                        width: IntWidth::W16,
+                        signed: Signedness::Signed
+                    }
+                );
+            }
+            if let Stmt::Let { ty, .. } = &stmts[2] {
+                assert_eq!(
+                    *ty,
+                    BuiltinType::Int {
+                        width: IntWidth::W64,
+                        signed: Signedness::Signed
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "Expected")]
+    fn test_parse_missing_semicolon() {
+        parse_str("fn main(): i32 { return 0 }");
+    }
+
+    #[test]
+    #[should_panic(expected = "Unknown type")]
+    fn test_parse_unknown_type() {
+        parse_str("fn main(): unknown { return 0; }");
+    }
+}

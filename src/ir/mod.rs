@@ -231,3 +231,311 @@ impl fmt::Display for Instr {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::types::{IntWidth, Signedness};
+
+    #[test]
+    fn test_reg_display() {
+        assert_eq!(Reg(0).to_string(), "%0");
+        assert_eq!(Reg(42).to_string(), "%42");
+        assert_eq!(Reg(100).to_string(), "%100");
+    }
+
+    #[test]
+    fn test_label_display() {
+        assert_eq!(Label(0).to_string(), ".L0");
+        assert_eq!(Label(5).to_string(), ".L5");
+        assert_eq!(Label(99).to_string(), ".L99");
+    }
+
+    #[test]
+    fn test_operand_display() {
+        assert_eq!(Operand::Imm(42).to_string(), "42");
+        assert_eq!(Operand::Imm(-10).to_string(), "-10");
+        assert_eq!(Operand::Reg(Reg(5)).to_string(), "%5");
+    }
+
+    #[test]
+    fn test_ir_builder_emit() {
+        let mut builder = IrBuilder::default();
+        builder.emit(Instr::Alloc {
+            dst: Reg(0),
+            size: 4,
+        });
+        builder.emit(Instr::Alloc {
+            dst: Reg(1),
+            size: 8,
+        });
+
+        let instrs = builder.into_vec();
+        assert_eq!(instrs.len(), 2);
+    }
+
+    #[test]
+    fn test_ir_builder_into_vec() {
+        let mut builder = IrBuilder::default();
+        builder.emit(Instr::Ret(None));
+
+        let instrs = builder.into_vec();
+        assert_eq!(instrs.len(), 1);
+        assert!(matches!(instrs[0], Instr::Ret(None)));
+    }
+
+    #[test]
+    fn test_operand_uses_imm() {
+        let mut count = 0;
+        Operand::Imm(42).uses(&mut |_| count += 1);
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn test_operand_uses_reg() {
+        let mut used_reg = None;
+        Operand::Reg(Reg(5)).uses(&mut |r| used_reg = Some(r));
+        assert_eq!(used_reg, Some(Reg(5)));
+    }
+
+    #[test]
+    fn test_instr_uses_binary_op() {
+        let instr = Instr::BinaryOp {
+            op: BinaryOp::Add,
+            ty: BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed,
+            },
+            dst: Reg(0),
+            lhs: Operand::Reg(Reg(1)),
+            rhs: Operand::Reg(Reg(2)),
+        };
+
+        let mut used = Vec::new();
+        instr.uses(&mut |r| used.push(r));
+        assert_eq!(used, vec![Reg(1), Reg(2)]);
+    }
+
+    #[test]
+    fn test_instr_uses_load() {
+        let instr = Instr::Load {
+            dst: Reg(0),
+            addr: Reg(5),
+            ty: BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed,
+            },
+        };
+
+        let mut used = Vec::new();
+        instr.uses(&mut |r| used.push(r));
+        assert_eq!(used, vec![Reg(5)]);
+    }
+
+    #[test]
+    fn test_instr_uses_store() {
+        let instr = Instr::Store {
+            src: Operand::Reg(Reg(1)),
+            addr: Reg(2),
+            ty: BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed,
+            },
+        };
+
+        let mut used = Vec::new();
+        instr.uses(&mut |r| used.push(r));
+        assert_eq!(used, vec![Reg(1), Reg(2)]);
+    }
+
+    #[test]
+    fn test_instr_uses_call() {
+        let instr = Instr::Call {
+            name: "foo".to_string(),
+            args: vec![Operand::Reg(Reg(1)), Operand::Imm(42), Operand::Reg(Reg(3))],
+            dst: Some(Reg(0)),
+            ret_ty: None,
+        };
+
+        let mut used = Vec::new();
+        instr.uses(&mut |r| used.push(r));
+        assert_eq!(used, vec![Reg(1), Reg(3)]);
+    }
+
+    #[test]
+    fn test_instr_uses_ret_some() {
+        let instr = Instr::Ret(Some(Operand::Reg(Reg(5))));
+
+        let mut used = Vec::new();
+        instr.uses(&mut |r| used.push(r));
+        assert_eq!(used, vec![Reg(5)]);
+    }
+
+    #[test]
+    fn test_instr_uses_ret_none() {
+        let instr = Instr::Ret(None);
+
+        let mut used = Vec::new();
+        instr.uses(&mut |r| used.push(r));
+        assert_eq!(used.len(), 0);
+    }
+
+    #[test]
+    fn test_instr_uses_branch() {
+        let instr = Instr::Branch {
+            cond: Operand::Reg(Reg(10)),
+            then_label: Label(1),
+            else_label: Label(2),
+        };
+
+        let mut used = Vec::new();
+        instr.uses(&mut |r| used.push(r));
+        assert_eq!(used, vec![Reg(10)]);
+    }
+
+    #[test]
+    fn test_instr_defs_binary_op() {
+        let instr = Instr::BinaryOp {
+            op: BinaryOp::Add,
+            ty: BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed,
+            },
+            dst: Reg(0),
+            lhs: Operand::Imm(1),
+            rhs: Operand::Imm(2),
+        };
+
+        let mut defined = Vec::new();
+        instr.defs(&mut |r| defined.push(r));
+        assert_eq!(defined, vec![Reg(0)]);
+    }
+
+    #[test]
+    fn test_instr_defs_alloc() {
+        let instr = Instr::Alloc {
+            dst: Reg(5),
+            size: 8,
+        };
+
+        let mut defined = Vec::new();
+        instr.defs(&mut |r| defined.push(r));
+        assert_eq!(defined, vec![Reg(5)]);
+    }
+
+    #[test]
+    fn test_instr_defs_load() {
+        let instr = Instr::Load {
+            dst: Reg(7),
+            addr: Reg(1),
+            ty: BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed,
+            },
+        };
+
+        let mut defined = Vec::new();
+        instr.defs(&mut |r| defined.push(r));
+        assert_eq!(defined, vec![Reg(7)]);
+    }
+
+    #[test]
+    fn test_instr_defs_call_with_dst() {
+        let instr = Instr::Call {
+            name: "foo".to_string(),
+            args: vec![],
+            dst: Some(Reg(3)),
+            ret_ty: Some(BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed,
+            }),
+        };
+
+        let mut defined = Vec::new();
+        instr.defs(&mut |r| defined.push(r));
+        assert_eq!(defined, vec![Reg(3)]);
+    }
+
+    #[test]
+    fn test_instr_defs_call_no_dst() {
+        let instr = Instr::Call {
+            name: "foo".to_string(),
+            args: vec![],
+            dst: None,
+            ret_ty: None,
+        };
+
+        let mut defined = Vec::new();
+        instr.defs(&mut |r| defined.push(r));
+        assert_eq!(defined.len(), 0);
+    }
+
+    #[test]
+    fn test_instr_defs_param() {
+        let instr = Instr::Param {
+            idx: 0,
+            dst: Reg(10),
+            ty: BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed,
+            },
+        };
+
+        let mut defined = Vec::new();
+        instr.defs(&mut |r| defined.push(r));
+        assert_eq!(defined, vec![Reg(10)]);
+    }
+
+    #[test]
+    fn test_instr_display_binary_op() {
+        let instr = Instr::BinaryOp {
+            op: BinaryOp::Add,
+            ty: BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed,
+            },
+            dst: Reg(0),
+            lhs: Operand::Reg(Reg(1)),
+            rhs: Operand::Imm(2),
+        };
+        assert_eq!(instr.to_string(), "%0 = add %1, 2");
+    }
+
+    #[test]
+    fn test_instr_display_alloc() {
+        let instr = Instr::Alloc {
+            dst: Reg(0),
+            size: 8,
+        };
+        assert_eq!(instr.to_string(), "%0 = alloc 8");
+    }
+
+    #[test]
+    fn test_instr_display_ret() {
+        assert_eq!(Instr::Ret(None).to_string(), "ret");
+        assert_eq!(Instr::Ret(Some(Operand::Imm(42))).to_string(), "ret 42");
+        assert_eq!(Instr::Ret(Some(Operand::Reg(Reg(5)))).to_string(), "ret %5");
+    }
+
+    #[test]
+    fn test_instr_display_label() {
+        let instr = Instr::Label(Label(5));
+        assert_eq!(instr.to_string(), ".L5:");
+    }
+
+    #[test]
+    fn test_instr_display_branch() {
+        let instr = Instr::Branch {
+            cond: Operand::Reg(Reg(1)),
+            then_label: Label(2),
+            else_label: Label(3),
+        };
+        assert_eq!(instr.to_string(), "branch %1, .L2, .L3");
+    }
+
+    #[test]
+    fn test_instr_display_jump() {
+        let instr = Instr::Jump(Label(10));
+        assert_eq!(instr.to_string(), "jump .L10");
+    }
+}

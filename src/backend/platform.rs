@@ -147,3 +147,152 @@ impl PlatformSpec {
         self.type_support.get(ty)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_riscv64_platform_spec() {
+        let platform = PlatformSpec::riscv64();
+        assert_eq!(platform.name, "riscv64");
+        assert_eq!(platform.word_size, 8);
+        assert_eq!(
+            platform.pointer_type,
+            BuiltinType::Int {
+                width: IntWidth::W64,
+                signed: Signedness::Unsigned
+            }
+        );
+    }
+
+    #[test]
+    fn test_supports_integer_types() {
+        let platform = PlatformSpec::riscv64();
+        assert!(platform.supports_type(&BuiltinType::Int {
+            width: IntWidth::W8,
+            signed: Signedness::Signed
+        }));
+        assert!(platform.supports_type(&BuiltinType::Int {
+            width: IntWidth::W16,
+            signed: Signedness::Unsigned
+        }));
+        assert!(platform.supports_type(&BuiltinType::Int {
+            width: IntWidth::W32,
+            signed: Signedness::Signed
+        }));
+        assert!(platform.supports_type(&BuiltinType::Int {
+            width: IntWidth::W64,
+            signed: Signedness::Unsigned
+        }));
+    }
+
+    #[test]
+    fn test_supports_other_types() {
+        let platform = PlatformSpec::riscv64();
+        assert!(platform.supports_type(&BuiltinType::Bool));
+        assert!(platform.supports_type(&BuiltinType::F32));
+        assert!(platform.supports_type(&BuiltinType::F64));
+        assert!(platform.supports_type(&BuiltinType::Char));
+    }
+
+    #[test]
+    fn test_integer_binary_ops() {
+        let platform = PlatformSpec::riscv64();
+        let int_type = BuiltinType::Int {
+            width: IntWidth::W32,
+            signed: Signedness::Signed,
+        };
+
+        assert!(platform.supports_binary_op(&int_type, BinaryOp::Add));
+        assert!(platform.supports_binary_op(&int_type, BinaryOp::Sub));
+        assert!(platform.supports_binary_op(&int_type, BinaryOp::Mul));
+        assert!(platform.supports_binary_op(&int_type, BinaryOp::Div));
+        assert!(platform.supports_binary_op(&int_type, BinaryOp::Mod));
+        assert!(platform.supports_binary_op(&int_type, BinaryOp::Lt));
+        assert!(platform.supports_binary_op(&int_type, BinaryOp::Le));
+        assert!(platform.supports_binary_op(&int_type, BinaryOp::Gt));
+        assert!(platform.supports_binary_op(&int_type, BinaryOp::Ge));
+        assert!(platform.supports_binary_op(&int_type, BinaryOp::Eq));
+        assert!(platform.supports_binary_op(&int_type, BinaryOp::Ne));
+    }
+
+    #[test]
+    fn test_bool_binary_ops() {
+        let platform = PlatformSpec::riscv64();
+        let bool_type = BuiltinType::Bool;
+
+        assert!(platform.supports_binary_op(&bool_type, BinaryOp::Eq));
+        assert!(platform.supports_binary_op(&bool_type, BinaryOp::Ne));
+        assert!(!platform.supports_binary_op(&bool_type, BinaryOp::Add));
+        assert!(!platform.supports_binary_op(&bool_type, BinaryOp::Lt));
+    }
+
+    #[test]
+    fn test_float_binary_ops() {
+        let platform = PlatformSpec::riscv64();
+        let float_type = BuiltinType::F32;
+
+        assert!(platform.supports_binary_op(&float_type, BinaryOp::Add));
+        assert!(platform.supports_binary_op(&float_type, BinaryOp::Sub));
+        assert!(platform.supports_binary_op(&float_type, BinaryOp::Mul));
+        assert!(platform.supports_binary_op(&float_type, BinaryOp::Div));
+        assert!(platform.supports_binary_op(&float_type, BinaryOp::Lt));
+        assert!(platform.supports_binary_op(&float_type, BinaryOp::Eq));
+        assert!(!platform.supports_binary_op(&float_type, BinaryOp::Mod));
+    }
+
+    #[test]
+    fn test_char_binary_ops() {
+        let platform = PlatformSpec::riscv64();
+        let char_type = BuiltinType::Char;
+
+        assert!(platform.supports_binary_op(&char_type, BinaryOp::Eq));
+        assert!(platform.supports_binary_op(&char_type, BinaryOp::Ne));
+        assert!(!platform.supports_binary_op(&char_type, BinaryOp::Add));
+        assert!(!platform.supports_binary_op(&char_type, BinaryOp::Lt));
+    }
+
+    #[test]
+    fn test_type_support_getter() {
+        let platform = PlatformSpec::riscv64();
+        let int_type = BuiltinType::Int {
+            width: IntWidth::W32,
+            signed: Signedness::Signed,
+        };
+
+        let support = platform.type_support(&int_type);
+        assert!(support.is_some());
+        let support = support.unwrap();
+        assert_eq!(support.ty, int_type);
+        assert!(support.supports_binop(BinaryOp::Add));
+    }
+
+    #[test]
+    fn test_type_support_supports_binop() {
+        let platform = PlatformSpec::riscv64();
+        let int_type = BuiltinType::Int {
+            width: IntWidth::W32,
+            signed: Signedness::Signed,
+        };
+
+        let support = platform.type_support(&int_type).unwrap();
+        assert!(support.supports_binop(BinaryOp::Add));
+        assert!(support.supports_binop(BinaryOp::Eq));
+    }
+
+    #[test]
+    fn test_all_integer_widths_supported() {
+        let platform = PlatformSpec::riscv64();
+        for width in [IntWidth::W8, IntWidth::W16, IntWidth::W32, IntWidth::W64] {
+            for signed in [Signedness::Signed, Signedness::Unsigned] {
+                let ty = BuiltinType::Int { width, signed };
+                assert!(
+                    platform.supports_type(&ty),
+                    "Platform should support {:?}",
+                    ty
+                );
+            }
+        }
+    }
+}

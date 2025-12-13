@@ -35,3 +35,39 @@ impl fmt::Display for BinaryOp {
         write!(f, "{}", op_str)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_binary_op_display() {
+        assert_eq!(BinaryOp::Add.to_string(), "add");
+        assert_eq!(BinaryOp::Sub.to_string(), "sub");
+        assert_eq!(BinaryOp::Mul.to_string(), "mul");
+        assert_eq!(BinaryOp::Div.to_string(), "div");
+        assert_eq!(BinaryOp::Lt.to_string(), "lt");
+        assert_eq!(BinaryOp::Gt.to_string(), "gt");
+        assert_eq!(BinaryOp::Le.to_string(), "le");
+        assert_eq!(BinaryOp::Ge.to_string(), "ge");
+        assert_eq!(BinaryOp::Eq.to_string(), "eq");
+        assert_eq!(BinaryOp::Ne.to_string(), "ne");
+        assert_eq!(BinaryOp::Mod.to_string(), "mod");
+    }
+
+    #[test]
+    fn test_binary_op_equality() {
+        assert_eq!(BinaryOp::Add, BinaryOp::Add);
+        assert_ne!(BinaryOp::Add, BinaryOp::Sub);
+        assert_eq!(BinaryOp::Eq, BinaryOp::Eq);
+        assert_ne!(BinaryOp::Eq, BinaryOp::Ne);
+    }
+
+    #[test]
+    fn test_binary_op_clone() {
+        let op = BinaryOp::Mul;
+        #[allow(clippy::clone_on_copy)]
+        let cloned = op.clone();
+        assert_eq!(op, cloned);
+    }
+}

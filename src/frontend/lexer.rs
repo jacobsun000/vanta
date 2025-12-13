@@ -159,3 +159,327 @@ impl Lexer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tokenize_empty() {
+        let tokens = Lexer::tokenize("");
+        assert_eq!(tokens, vec![Token::Eof]);
+    }
+
+    #[test]
+    fn test_tokenize_whitespace() {
+        let tokens = Lexer::tokenize("   \t\n  ");
+        assert_eq!(tokens, vec![Token::Eof]);
+    }
+
+    #[test]
+    fn test_tokenize_keywords() {
+        let tokens = Lexer::tokenize("fn let if else for while in return continue break");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Fn,
+                Token::Let,
+                Token::If,
+                Token::Else,
+                Token::For,
+                Token::While,
+                Token::In,
+                Token::Return,
+                Token::Continue,
+                Token::Break,
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_identifiers() {
+        let tokens = Lexer::tokenize("foo bar baz_123 _underscore CamelCase");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("foo".to_string()),
+                Token::Ident("bar".to_string()),
+                Token::Ident("baz_123".to_string()),
+                Token::Ident("_underscore".to_string()),
+                Token::Ident("CamelCase".to_string()),
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_integers() {
+        let tokens = Lexer::tokenize("0 42 123 9999");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Integer(0),
+                Token::Integer(42),
+                Token::Integer(123),
+                Token::Integer(9999),
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_single_char_symbols() {
+        let tokens = Lexer::tokenize("( ) { } + - * / % : ; ,");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::LParen,
+                Token::RParen,
+                Token::LBrace,
+                Token::RBrace,
+                Token::Add,
+                Token::Min,
+                Token::Mul,
+                Token::Div,
+                Token::Mod,
+                Token::Colon,
+                Token::Semi,
+                Token::Comma,
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_two_char_symbols() {
+        let tokens = Lexer::tokenize("== != <= >= .. ->");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Eq,
+                Token::Ne,
+                Token::Le,
+                Token::Ge,
+                Token::DotDot,
+                Token::Arrow,
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_mixed_symbols() {
+        let tokens = Lexer::tokenize("= == < <= > >=");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Assign,
+                Token::Eq,
+                Token::Lt,
+                Token::Le,
+                Token::Gt,
+                Token::Ge,
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_function_declaration() {
+        let tokens = Lexer::tokenize("fn add(x: i32, y: i32) -> i32 { }");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Fn,
+                Token::Ident("add".to_string()),
+                Token::LParen,
+                Token::Ident("x".to_string()),
+                Token::Colon,
+                Token::Ident("i32".to_string()),
+                Token::Comma,
+                Token::Ident("y".to_string()),
+                Token::Colon,
+                Token::Ident("i32".to_string()),
+                Token::RParen,
+                Token::Arrow,
+                Token::Ident("i32".to_string()),
+                Token::LBrace,
+                Token::RBrace,
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_let_statement() {
+        let tokens = Lexer::tokenize("let x: i32 = 42;");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Let,
+                Token::Ident("x".to_string()),
+                Token::Colon,
+                Token::Ident("i32".to_string()),
+                Token::Assign,
+                Token::Integer(42),
+                Token::Semi,
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_if_statement() {
+        let tokens = Lexer::tokenize("if x < 10 { } else { }");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::If,
+                Token::Ident("x".to_string()),
+                Token::Lt,
+                Token::Integer(10),
+                Token::LBrace,
+                Token::RBrace,
+                Token::Else,
+                Token::LBrace,
+                Token::RBrace,
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_while_loop() {
+        let tokens = Lexer::tokenize("while x != 0 { }");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::While,
+                Token::Ident("x".to_string()),
+                Token::Ne,
+                Token::Integer(0),
+                Token::LBrace,
+                Token::RBrace,
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_for_loop() {
+        let tokens = Lexer::tokenize("for i in 0..10 { }");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::For,
+                Token::Ident("i".to_string()),
+                Token::In,
+                Token::Integer(0),
+                Token::DotDot,
+                Token::Integer(10),
+                Token::LBrace,
+                Token::RBrace,
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_expression() {
+        let tokens = Lexer::tokenize("x + y * 2 - z / 4");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("x".to_string()),
+                Token::Add,
+                Token::Ident("y".to_string()),
+                Token::Mul,
+                Token::Integer(2),
+                Token::Min,
+                Token::Ident("z".to_string()),
+                Token::Div,
+                Token::Integer(4),
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_comparison() {
+        let tokens = Lexer::tokenize("a == b c >= d");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("a".to_string()),
+                Token::Eq,
+                Token::Ident("b".to_string()),
+                Token::Ident("c".to_string()),
+                Token::Ge,
+                Token::Ident("d".to_string()),
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_return_statement() {
+        let tokens = Lexer::tokenize("return x + 1;");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Return,
+                Token::Ident("x".to_string()),
+                Token::Add,
+                Token::Integer(1),
+                Token::Semi,
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_break_continue() {
+        let tokens = Lexer::tokenize("break; continue;");
+        assert_eq!(
+            tokens,
+            vec![Token::Break, Token::Semi, Token::Continue, Token::Semi, Token::Eof]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_modulo() {
+        let tokens = Lexer::tokenize("x % 10");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("x".to_string()),
+                Token::Mod,
+                Token::Integer(10),
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn test_tokenize_no_spaces() {
+        let tokens = Lexer::tokenize("x+y*2");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("x".to_string()),
+                Token::Add,
+                Token::Ident("y".to_string()),
+                Token::Mul,
+                Token::Integer(2),
+                Token::Eof
+            ]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "Unexpected character")]
+    fn test_tokenize_invalid_character() {
+        Lexer::tokenize("@");
+    }
+}

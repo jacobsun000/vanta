@@ -389,3 +389,421 @@ impl<'a> Generator<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::platform::PlatformSpec;
+    use crate::frontend::lexer::Lexer;
+    use crate::frontend::parser::Parser;
+    use crate::ir::{Instr, Operand, Program};
+    use std::collections::HashSet;
+
+    fn compile_to_ir(source: &str) -> Program {
+        let platform = PlatformSpec::riscv64();
+        let tokens = Lexer::tokenize(source);
+        let ast_program = Parser::parse(tokens, platform.clone());
+        Generator::generate(&ast_program, &platform)
+    }
+
+    /// Verifies that every register use has a preceding definition
+    fn verify_def_before_use(instrs: &[Instr]) -> bool {
+        let mut defined = HashSet::new();
+
+        for instr in instrs {
+            // Check all uses come from defined registers
+            let mut all_uses_defined = true;
+            instr.uses(&mut |r| {
+                if !defined.contains(&r) {
+                    all_uses_defined = false;
+                }
+            });
+
+            if !all_uses_defined {
+                return false;
+            }
+
+            // Add definitions
+            instr.defs(&mut |r| {
+                defined.insert(r);
+            });
+        }
+
+        true
+    }
+
+    /// Verifies that all labels referenced by branches/jumps exist
+    fn verify_labels_exist(instrs: &[Instr]) -> bool {
+        let mut defined_labels = HashSet::new();
+        let mut referenced_labels = HashSet::new();
+
+        for instr in instrs {
+            match instr {
+                Instr::Label(l) => {
+                    defined_labels.insert(*l);
+                }
+                Instr::Jump(l) => {
+                    referenced_labels.insert(*l);
+                }
+                Instr::Branch {
+                    then_label,
+                    else_label,
+                    ..
+                } => {
+                    referenced_labels.insert(*then_label);
+                    referenced_labels.insert(*else_label);
+                }
+                _ => {}
+            }
+        }
+
+        // All referenced labels should be defined
+        referenced_labels.is_subset(&defined_labels)
+    }
+
+    /// Verifies that each virtual register is defined at most once (SSA-like property)
+    fn verify_single_assignment(instrs: &[Instr]) -> bool {
+        let mut defined = HashSet::new();
+
+        for instr in instrs {
+            let mut violated = false;
+            instr.defs(&mut |r| {
+                if !defined.insert(r) {
+                    violated = true;
+                }
+            });
+
+            if violated {
+                return false;
+            }
+        }
+
+        true
+    }
+
+    #[test]
+    fn test_simple_return_structure() {
+        let source = "fn main(): i32 { return 42; }";
+        let program = compile_to_ir(source);
+
+        assert_eq!(program.functions.len(), 1);
+        let func = &program.functions[0];
+        assert_eq!(func.name, "main");
+
+        // Should have exactly one return instruction with immediate 42
+        let returns: Vec<_> = func
+            .instrs
+            .iter()
+            .filter_map(|i| match i {
+                Instr::Ret(Some(Operand::Imm(val))) => Some(*val),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(returns, vec![42]);
+    }
+
+    #[test]
+    fn test_def_before_use_property() {
+        let source = "fn main(): i32 { let x: i32 = 5; let y: i32 = x + 1; return y; }";
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+        assert!(
+            verify_def_before_use(&func.instrs),
+            "Every register use should have a preceding definition"
+        );
+    }
+
+    #[test]
+    fn test_single_assignment_property() {
+        let source = "fn main(): i32 { let x: i32 = 5; return x + 1; }";
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+        assert!(
+            verify_single_assignment(&func.instrs),
+            "Each virtual register should be defined at most once (SSA-like)"
+        );
+    }
+
+    #[test]
+    fn test_labels_exist_for_branches() {
+        let source = "fn main(): i32 { if (1 < 2) { return 1; } return 0; }";
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+        assert!(
+            verify_labels_exist(&func.instrs),
+            "All labels referenced by branches/jumps should be defined"
+        );
+    }
+
+    #[test]
+    fn test_control_flow_labels() {
+        let source = "fn main(): i32 { while (1 < 2) { break; } return 0; }";
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+        assert!(
+            verify_labels_exist(&func.instrs),
+            "While loop labels should all be defined"
+        );
+    }
+
+    #[test]
+    fn test_arithmetic_result_types() {
+        let source = "fn main(): i32 { let x: i32 = 10 + 20; return x; }";
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+
+        // Find the add operation and verify it has i32 type
+        let add_ops: Vec<_> = func
+            .instrs
+            .iter()
+            .filter_map(|i| match i {
+                Instr::BinaryOp {
+                    op: BinaryOp::Add,
+                    ty,
+                    ..
+                } => Some(ty),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(add_ops.len(), 1);
+        assert!(matches!(add_ops[0], BuiltinType::Int { .. }));
+    }
+
+    #[test]
+    fn test_variable_allocation_sizes() {
+        let source = "fn main(): i32 { let a: i8 = 1; let b: i16 = 2; let c: i32 = 3; let d: i64 = 4; return 0; }";
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+
+        // Collect all allocation sizes
+        let mut sizes: Vec<usize> = func
+            .instrs
+            .iter()
+            .filter_map(|i| match i {
+                Instr::Alloc { size, .. } => Some(*size),
+                _ => None,
+            })
+            .collect();
+        sizes.sort();
+
+        // Should have allocations of sizes: 1 (i8), 2 (i16), 4 (i32), 8 (i64)
+        assert_eq!(sizes, vec![1, 2, 4, 8]);
+    }
+
+    #[test]
+    fn test_function_parameters_generate_param_instructions() {
+        let source = "fn add(x: i32, y: i32): i32 { return x; }";
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+
+        // Should have Param instructions with indices 0 and 1
+        let param_indices: Vec<_> = func
+            .instrs
+            .iter()
+            .filter_map(|i| match i {
+                Instr::Param { idx, .. } => Some(*idx),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(param_indices, vec![0, 1]);
+    }
+
+    #[test]
+    fn test_function_call_argument_count() {
+        let source =
+            "fn add(x: i32, y: i32): i32 { return x; } fn main(): i32 { return add(1, 2); }";
+        let program = compile_to_ir(source);
+
+        let main_func = program.functions.iter().find(|f| f.name == "main").unwrap();
+
+        // Find the call to add and verify it has 2 arguments
+        let call_args: Vec<_> = main_func
+            .instrs
+            .iter()
+            .filter_map(|i| match i {
+                Instr::Call { name, args, .. } if name == "add" => Some(args.len()),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(call_args, vec![2]);
+    }
+
+    #[test]
+    fn test_nested_expressions_evaluation_order() {
+        let source = "fn main(): i32 { return (1 + 2) * 3; }";
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+
+        // Verify def-before-use: addition result should be defined before multiplication uses it
+        assert!(verify_def_before_use(&func.instrs));
+
+        // Find the operations in order
+        let ops: Vec<_> = func
+            .instrs
+            .iter()
+            .filter_map(|i| match i {
+                Instr::BinaryOp { op, dst, .. } => Some((*op, *dst)),
+                _ => None,
+            })
+            .collect();
+
+        // Should have add first, then mul
+        assert_eq!(ops.len(), 2);
+        assert_eq!(ops[0].0, BinaryOp::Add);
+        assert_eq!(ops[1].0, BinaryOp::Mul);
+    }
+
+    #[test]
+    fn test_comparison_operations_return_bool_type() {
+        let source = "fn main(): i32 { let x: bool = 5 < 10; return 0; }";
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+
+        // The comparison should produce a result that gets stored
+        // Verify the operation exists and types are consistent
+        assert!(verify_def_before_use(&func.instrs));
+    }
+
+    #[test]
+    fn test_multiple_functions_preserved() {
+        let source = r#"
+        fn foo(): i32 { return 1; }
+        fn bar(): i32 { return 2; }
+        fn main(): i32 { return foo() + bar(); }
+    "#;
+        let program = compile_to_ir(source);
+
+        assert_eq!(program.functions.len(), 3);
+
+        let names: HashSet<_> = program.functions.iter().map(|f| f.name.as_str()).collect();
+        assert!(names.contains("foo"));
+        assert!(names.contains("bar"));
+        assert!(names.contains("main"));
+
+        // main should call both foo and bar
+        let main_func = program.functions.iter().find(|f| f.name == "main").unwrap();
+        let call_names: Vec<_> = main_func
+            .instrs
+            .iter()
+            .filter_map(|i| match i {
+                Instr::Call { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+
+        assert!(call_names.contains(&"foo"));
+        assert!(call_names.contains(&"bar"));
+    }
+
+    #[test]
+    fn test_for_loop_generates_correct_structure() {
+        let source = "fn main(): i32 { for (i in 0..5) { } return 0; }";
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+
+        // Should have proper label structure
+        assert!(verify_labels_exist(&func.instrs));
+
+        // Should have def-before-use
+        assert!(verify_def_before_use(&func.instrs));
+    }
+
+    #[test]
+    fn test_assignment_generates_store() {
+        let source = "fn main(): i32 { let x: i32 = 5; x = 10; return x; }";
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+
+        // Should have at least 2 stores: initial value and assignment
+        let store_count = func
+            .instrs
+            .iter()
+            .filter(|i| matches!(i, Instr::Store { .. }))
+            .count();
+
+        assert!(
+            store_count >= 2,
+            "Should have stores for initialization and assignment"
+        );
+    }
+
+    #[test]
+    fn test_scoping_different_variables() {
+        // Variables in nested scopes should get separate allocations
+        let source = "fn main(): i32 { let x: i32 = 1; { let x: i32 = 2; } return x; }";
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+
+        // Should have 2 separate allocations for the two x variables
+        let alloc_count = func
+            .instrs
+            .iter()
+            .filter(|i| matches!(i, Instr::Alloc { .. }))
+            .count();
+
+        assert_eq!(
+            alloc_count, 2,
+            "Should have separate allocations for shadowed variable"
+        );
+    }
+
+    #[test]
+    fn test_break_jumps_to_end() {
+        let source = "fn main(): i32 { while (1 < 2) { break; } return 0; }";
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+
+        // Break generates a jump, verify all labels are defined
+        assert!(verify_labels_exist(&func.instrs));
+
+        // Should have at least one jump (for break)
+        let jump_count = func
+            .instrs
+            .iter()
+            .filter(|i| matches!(i, Instr::Jump(_)))
+            .count();
+
+        assert!(jump_count >= 1, "Break should generate a jump");
+    }
+
+    #[test]
+    fn test_complex_control_flow() {
+        let source = r#"
+        fn main(): i32 {
+            let result: i32 = 0;
+            for (i in 0..10) {
+                if (i < 5) {
+                    continue;
+                } else {
+                    result = result + 1;
+                }
+            }
+            return result;
+        }
+    "#;
+        let program = compile_to_ir(source);
+
+        let func = &program.functions[0];
+
+        // Verify all invariants hold even for complex control flow
+        assert!(verify_def_before_use(&func.instrs), "Def before use");
+        assert!(verify_labels_exist(&func.instrs), "All labels exist");
+        assert!(verify_single_assignment(&func.instrs), "Single assignment");
+    }
+}

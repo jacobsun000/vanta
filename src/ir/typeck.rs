@@ -308,3 +308,185 @@ impl<'a> TypeChecker<'a> {
         self.scopes.pop();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frontend::lexer::Lexer;
+    use crate::frontend::parser::Parser;
+
+    fn parse_and_check(input: &str) {
+        let platform = PlatformSpec::riscv64();
+        let tokens = Lexer::tokenize(input);
+        let program = Parser::parse(tokens, platform.clone());
+        TypeChecker::check(&program, &platform);
+    }
+
+    #[test]
+    fn test_simple_function() {
+        parse_and_check("fn main(): i32 { return 42; }");
+    }
+
+    #[test]
+    fn test_function_with_params() {
+        parse_and_check("fn add(x: i32, y: i32): i32 { return x; }");
+    }
+
+    #[test]
+    fn test_let_statement() {
+        parse_and_check("fn main(): i32 { let x: i32 = 42; return x; }");
+    }
+
+    #[test]
+    fn test_assign_statement() {
+        parse_and_check("fn main(): i32 { let x: i32 = 0; x = 10; return x; }");
+    }
+
+    #[test]
+    fn test_binary_ops() {
+        parse_and_check("fn main(): i32 { let x: i32 = 1 + 2; return x; }");
+        parse_and_check("fn main(): i32 { let x: i32 = 10 - 5; return x; }");
+        parse_and_check("fn main(): i32 { let x: i32 = 3 * 4; return x; }");
+        parse_and_check("fn main(): i32 { let x: i32 = 10 / 2; return x; }");
+        parse_and_check("fn main(): i32 { let x: i32 = 10 % 3; return x; }");
+    }
+
+    #[test]
+    fn test_comparison_ops() {
+        parse_and_check("fn main(): i32 { let x: bool = 1 < 2; return 0; }");
+        parse_and_check("fn main(): i32 { let x: bool = 1 <= 2; return 0; }");
+        parse_and_check("fn main(): i32 { let x: bool = 2 > 1; return 0; }");
+        parse_and_check("fn main(): i32 { let x: bool = 2 >= 1; return 0; }");
+        parse_and_check("fn main(): i32 { let x: bool = 1 == 1; return 0; }");
+        parse_and_check("fn main(): i32 { let x: bool = 1 != 2; return 0; }");
+    }
+
+    #[test]
+    fn test_if_statement() {
+        parse_and_check("fn main(): i32 { if (1 < 2) { return 1; } return 0; }");
+    }
+
+    #[test]
+    fn test_if_else_statement() {
+        parse_and_check("fn main(): i32 { if (1 < 2) { return 1; } else { return 0; } }");
+    }
+
+    #[test]
+    fn test_while_loop() {
+        parse_and_check("fn main(): i32 { let x: i32 = 0; while (x < 10) { x = x + 1; } return x; }");
+    }
+
+    #[test]
+    fn test_for_loop() {
+        parse_and_check("fn main(): i32 { for (i in 0..10) { } return 0; }");
+    }
+
+    #[test]
+    fn test_function_call() {
+        parse_and_check(
+            "fn add(x: i32, y: i32): i32 { return x; } fn main(): i32 { return add(1, 2); }",
+        );
+    }
+
+    #[test]
+    fn test_scoped_variables() {
+        parse_and_check(
+            "fn main(): i32 { let x: i32 = 1; { let y: i32 = 2; } return x; }",
+        );
+    }
+
+    #[test]
+    fn test_break_continue() {
+        parse_and_check("fn main(): i32 { while (1 < 2) { break; } return 0; }");
+        parse_and_check("fn main(): i32 { while (1 < 2) { continue; } return 0; }");
+    }
+
+    #[test]
+    fn test_different_int_types() {
+        parse_and_check("fn main(): i32 { let a: i8 = 1; let b: i16 = 2; let c: i64 = 3; return 0; }");
+        parse_and_check("fn main(): i32 { let a: u8 = 1; let b: u16 = 2; let c: u64 = 3; return 0; }");
+    }
+
+    #[test]
+    #[should_panic(expected = "Type mismatch")]
+    fn test_type_mismatch_let() {
+        parse_and_check("fn main(): i32 { let x: bool = 42; return 0; }");
+    }
+
+    #[test]
+    #[should_panic(expected = "Type mismatch")]
+    fn test_type_mismatch_return() {
+        parse_and_check("fn main(): i32 { return 1 < 2; }");
+    }
+
+    #[test]
+    #[should_panic(expected = "Undefined variable")]
+    fn test_undefined_variable() {
+        parse_and_check("fn main(): i32 { return x; }");
+    }
+
+    #[test]
+    #[should_panic(expected = "already defined")]
+    fn test_duplicate_variable() {
+        parse_and_check("fn main(): i32 { let x: i32 = 1; let x: i32 = 2; return 0; }");
+    }
+
+    #[test]
+    #[should_panic(expected = "Duplicate function")]
+    fn test_duplicate_function() {
+        parse_and_check("fn foo(): i32 { return 1; } fn foo(): i32 { return 2; }");
+    }
+
+    #[test]
+    #[should_panic(expected = "Unknown function")]
+    fn test_unknown_function() {
+        parse_and_check("fn main(): i32 { return foo(); }");
+    }
+
+    #[test]
+    #[should_panic(expected = "expects")]
+    fn test_wrong_arg_count() {
+        parse_and_check(
+            "fn add(x: i32, y: i32): i32 { return x; } fn main(): i32 { return add(1); }",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "Type mismatch")]
+    fn test_assign_type_mismatch() {
+        parse_and_check("fn main(): i32 { let x: i32 = 0; x = 1 < 2; return x; }");
+    }
+
+    #[test]
+    #[should_panic(expected = "Type mismatch")]
+    fn test_if_condition_not_bool() {
+        parse_and_check("fn main(): i32 { if (42) { return 1; } return 0; }");
+    }
+
+    #[test]
+    #[should_panic(expected = "Type mismatch")]
+    fn test_while_condition_not_bool() {
+        parse_and_check("fn main(): i32 { while (42) { } return 0; }");
+    }
+
+    #[test]
+    #[should_panic(expected = "Mismatched integer types")]
+    fn test_mismatched_int_types() {
+        parse_and_check("fn main(): i32 { let x: i32 = 1; let y: i64 = 2; let z: i32 = x + y; return 0; }");
+    }
+
+    // Note: Can't test modulo on floats as parser doesn't support float literals
+    // and integer literals can't be assigned to float types
+
+    #[test]
+    #[should_panic(expected = "Range bounds must be integers")]
+    fn test_range_non_integer() {
+        parse_and_check("fn main(): i32 { let x: bool = 1 < 2; for (i in x..x) { } return 0; }");
+    }
+
+    #[test]
+    #[should_panic(expected = "Range bounds must have the same type")]
+    fn test_range_mismatched_types() {
+        parse_and_check("fn main(): i32 { let x: i32 = 1; let y: i64 = 10; for (i in x..y) { } return 0; }");
+    }
+}

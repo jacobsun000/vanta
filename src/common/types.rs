@@ -118,3 +118,263 @@ impl std::fmt::Display for BuiltinType {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_int_width_bits() {
+        assert_eq!(IntWidth::W8.bits(), 8);
+        assert_eq!(IntWidth::W16.bits(), 16);
+        assert_eq!(IntWidth::W32.bits(), 32);
+        assert_eq!(IntWidth::W64.bits(), 64);
+    }
+
+    #[test]
+    fn test_int_width_bytes() {
+        assert_eq!(IntWidth::W8.bytes(), 1);
+        assert_eq!(IntWidth::W16.bytes(), 2);
+        assert_eq!(IntWidth::W32.bytes(), 4);
+        assert_eq!(IntWidth::W64.bytes(), 8);
+    }
+
+    #[test]
+    fn test_builtin_type_is_integer() {
+        assert!(BuiltinType::Int {
+            width: IntWidth::W32,
+            signed: Signedness::Signed
+        }
+        .is_integer());
+        assert!(BuiltinType::Int {
+            width: IntWidth::W64,
+            signed: Signedness::Unsigned
+        }
+        .is_integer());
+        assert!(!BuiltinType::Bool.is_integer());
+        assert!(!BuiltinType::F32.is_integer());
+        assert!(!BuiltinType::F64.is_integer());
+        assert!(!BuiltinType::Char.is_integer());
+    }
+
+    #[test]
+    fn test_builtin_type_is_float() {
+        assert!(BuiltinType::F32.is_float());
+        assert!(BuiltinType::F64.is_float());
+        assert!(!BuiltinType::Bool.is_float());
+        assert!(!BuiltinType::Int {
+            width: IntWidth::W32,
+            signed: Signedness::Signed
+        }
+        .is_float());
+        assert!(!BuiltinType::Char.is_float());
+    }
+
+    #[test]
+    fn test_builtin_type_size_in_bytes() {
+        assert_eq!(BuiltinType::Bool.size_in_bytes(), 1);
+        assert_eq!(
+            BuiltinType::Int {
+                width: IntWidth::W8,
+                signed: Signedness::Signed
+            }
+            .size_in_bytes(),
+            1
+        );
+        assert_eq!(
+            BuiltinType::Int {
+                width: IntWidth::W16,
+                signed: Signedness::Unsigned
+            }
+            .size_in_bytes(),
+            2
+        );
+        assert_eq!(
+            BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed
+            }
+            .size_in_bytes(),
+            4
+        );
+        assert_eq!(
+            BuiltinType::Int {
+                width: IntWidth::W64,
+                signed: Signedness::Unsigned
+            }
+            .size_in_bytes(),
+            8
+        );
+        assert_eq!(BuiltinType::F32.size_in_bytes(), 4);
+        assert_eq!(BuiltinType::F64.size_in_bytes(), 8);
+        assert_eq!(BuiltinType::Char.size_in_bytes(), 4);
+    }
+
+    #[test]
+    fn test_parse_builtin_signed_integers() {
+        assert_eq!(
+            parse_builtin("i8", 8),
+            Some(BuiltinType::Int {
+                width: IntWidth::W8,
+                signed: Signedness::Signed
+            })
+        );
+        assert_eq!(
+            parse_builtin("i16", 8),
+            Some(BuiltinType::Int {
+                width: IntWidth::W16,
+                signed: Signedness::Signed
+            })
+        );
+        assert_eq!(
+            parse_builtin("i32", 8),
+            Some(BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed
+            })
+        );
+        assert_eq!(
+            parse_builtin("i64", 8),
+            Some(BuiltinType::Int {
+                width: IntWidth::W64,
+                signed: Signedness::Signed
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_builtin_unsigned_integers() {
+        assert_eq!(
+            parse_builtin("u8", 8),
+            Some(BuiltinType::Int {
+                width: IntWidth::W8,
+                signed: Signedness::Unsigned
+            })
+        );
+        assert_eq!(
+            parse_builtin("u16", 8),
+            Some(BuiltinType::Int {
+                width: IntWidth::W16,
+                signed: Signedness::Unsigned
+            })
+        );
+        assert_eq!(
+            parse_builtin("u32", 8),
+            Some(BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Unsigned
+            })
+        );
+        assert_eq!(
+            parse_builtin("u64", 8),
+            Some(BuiltinType::Int {
+                width: IntWidth::W64,
+                signed: Signedness::Unsigned
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_builtin_isize_word_sizes() {
+        assert_eq!(
+            parse_builtin("isize", 1),
+            Some(BuiltinType::Int {
+                width: IntWidth::W8,
+                signed: Signedness::Signed
+            })
+        );
+        assert_eq!(
+            parse_builtin("isize", 2),
+            Some(BuiltinType::Int {
+                width: IntWidth::W16,
+                signed: Signedness::Signed
+            })
+        );
+        assert_eq!(
+            parse_builtin("isize", 4),
+            Some(BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed
+            })
+        );
+        assert_eq!(
+            parse_builtin("isize", 8),
+            Some(BuiltinType::Int {
+                width: IntWidth::W64,
+                signed: Signedness::Signed
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_builtin_usize_word_sizes() {
+        assert_eq!(
+            parse_builtin("usize", 1),
+            Some(BuiltinType::Int {
+                width: IntWidth::W8,
+                signed: Signedness::Unsigned
+            })
+        );
+        assert_eq!(
+            parse_builtin("usize", 2),
+            Some(BuiltinType::Int {
+                width: IntWidth::W16,
+                signed: Signedness::Unsigned
+            })
+        );
+        assert_eq!(
+            parse_builtin("usize", 4),
+            Some(BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Unsigned
+            })
+        );
+        assert_eq!(
+            parse_builtin("usize", 8),
+            Some(BuiltinType::Int {
+                width: IntWidth::W64,
+                signed: Signedness::Unsigned
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_builtin_other_types() {
+        assert_eq!(parse_builtin("bool", 8), Some(BuiltinType::Bool));
+        assert_eq!(parse_builtin("f32", 8), Some(BuiltinType::F32));
+        assert_eq!(parse_builtin("f64", 8), Some(BuiltinType::F64));
+        assert_eq!(parse_builtin("char", 8), Some(BuiltinType::Char));
+    }
+
+    #[test]
+    fn test_parse_builtin_invalid() {
+        assert_eq!(parse_builtin("invalid", 8), None);
+        assert_eq!(parse_builtin("string", 8), None);
+        assert_eq!(parse_builtin("i128", 8), None);
+        assert_eq!(parse_builtin("", 8), None);
+    }
+
+    #[test]
+    fn test_builtin_type_display() {
+        assert_eq!(BuiltinType::Bool.to_string(), "bool");
+        assert_eq!(
+            BuiltinType::Int {
+                width: IntWidth::W32,
+                signed: Signedness::Signed
+            }
+            .to_string(),
+            "i32"
+        );
+        assert_eq!(
+            BuiltinType::Int {
+                width: IntWidth::W64,
+                signed: Signedness::Unsigned
+            }
+            .to_string(),
+            "u64"
+        );
+        assert_eq!(BuiltinType::F32.to_string(), "f32");
+        assert_eq!(BuiltinType::F64.to_string(), "f64");
+        assert_eq!(BuiltinType::Char.to_string(), "char");
+    }
+}
