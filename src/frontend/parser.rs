@@ -98,13 +98,18 @@ impl Parser {
             }
             Token::Let => {
                 self.advance();
-                let name = self.consume_ident();
-                self.expect(Token::Colon);
+                let mut mutable = false;
+                if *self.peek() == Token::Mut {
+                    self.advance(); // consume 'mut'
+                    mutable = true;
+                }
+                let name = self.consume_ident(); // consumes Token::Ident("a")
+                self.expect(Token::Colon); // HERE IT SHOULD BE Token::Colon, but the error now is LParen
                 let ty = self.parse_type();
                 self.expect(Token::Assign);
                 let value = self.parse_expr();
                 self.expect(Token::Semi);
-                Stmt::Let { name, ty, value }
+                Stmt::Let { name, mutable, ty, value }
             }
             Token::Return => {
                 self.advance();
@@ -161,18 +166,17 @@ impl Parser {
                 self.expect(Token::Semi);
                 Stmt::Continue
             }
-            Token::Ident(name) if matches!(self.peek_n(1), Token::Assign) => {
-                let name = name.clone();
-                self.advance(); // ident
-                self.advance(); // assign
-                let value = self.parse_expr();
-                self.expect(Token::Semi);
-                Stmt::Assign { name, value }
-            }
-            _ => {
-                let expr = self.parse_expr();
-                self.expect(Token::Semi);
-                Stmt::Expr(expr)
+            _ => { // This will now handle assignments and expression statements
+                let expr = self.parse_expr(); // Parse a potential L-value or any expression
+                if *self.peek() == Token::Assign {
+                    self.advance(); // consume '='
+                    let value = self.parse_expr();
+                    self.expect(Token::Semi);
+                    Stmt::Assign { target: expr, value } // Use the new Stmt::Assign structure
+                } else {
+                    self.expect(Token::Semi);
+                    Stmt::Expr(expr)
+                }
             }
         }
     }
@@ -422,15 +426,29 @@ impl Parser {
 
     fn parse_postfix(&mut self) -> Expr {
         let mut expr = self.parse_primary();
-        while let Token::LParen = self.peek() {
-            self.advance();
-            let args = self.parse_call_args();
-            self.expect(Token::RParen);
-            let name = match expr {
-                Expr::Variable(name) => name,
-                _ => panic!("Can only call functions by name"),
-            };
-            expr = Expr::Call { name, args };
+        loop {
+            match self.peek() {
+                Token::LParen => { // Function call
+                    self.advance();
+                    let args = self.parse_call_args();
+                    self.expect(Token::RParen);
+                    let name = match expr {
+                        Expr::Variable(name) => name,
+                        _ => panic!("Can only call functions by name"),
+                    };
+                    expr = Expr::Call { name, args };
+                }
+                Token::LBracket => { // Array index access
+                    self.advance(); // consume LBracket
+                    let index_expr = self.parse_expr();
+                    self.expect(Token::RBracket); // consume RBracket
+                    expr = Expr::ArrayIndex {
+                        array: Box::new(expr),
+                        index: Box::new(index_expr),
+                    };
+                }
+                _ => break,
+            }
         }
         expr
     }
@@ -463,6 +481,22 @@ impl Parser {
                 self.expect(Token::RParen);
                 e
             }
+            Token::LBracket => { // Array literal
+                let mut elements = Vec::new();
+                // Check if it's an empty array literal, i.e., []
+                if *self.peek() != Token::RBracket {
+                    loop {
+                        elements.push(self.parse_expr());
+                        if *self.peek() == Token::Comma {
+                            self.advance(); // consume comma
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                self.expect(Token::RBracket);
+                Expr::ArrayLiteral { elements }
+            }
             token => panic!("Expected expression, found {:?}", token),
         }
     }
@@ -490,9 +524,21 @@ impl Parser {
     }
 
     fn parse_type(&mut self) -> BuiltinType {
-        let name = self.consume_ident();
-        parse_builtin(&name, self.platform.word_size)
-            .unwrap_or_else(|| panic!("Unknown type '{}'", name))
+        if *self.peek() == Token::LBracket {
+            self.advance(); // consume LBracket
+            let base_type = Box::new(self.parse_type());
+            self.expect(Token::Semi); // separator
+            let size = match self.advance() {
+                Token::Integer(s) => *s as usize,
+                token => panic!("Expected integer for array size, found {:?}", token),
+            };
+            self.expect(Token::RBracket); // consume RBracket
+            BuiltinType::Array { base_type, size }
+        } else {
+            let name = self.consume_ident();
+            parse_builtin(&name, self.platform.word_size)
+                .unwrap_or_else(|| panic!("Unknown type '{}'", name))
+        }
     }
 }
 
@@ -546,8 +592,9 @@ mod tests {
         let program = parse_str("fn main(): i32 { let x: i32 = 42; return 0; }");
         if let Stmt::Block(stmts) = &program.functions[0].body {
             assert_eq!(stmts.len(), 2);
-            if let Stmt::Let { name, ty, value } = &stmts[0] {
+            if let Stmt::Let { name, ty, value, mutable } = &stmts[0] {
                 assert_eq!(name, "x");
+                assert_eq!(*mutable, false);
                 assert_eq!(
                     *ty,
                     BuiltinType::Int {
@@ -567,8 +614,8 @@ mod tests {
         let program = parse_str("fn main(): i32 { let x: i32 = 0; x = 10; return x; }");
         if let Stmt::Block(stmts) = &program.functions[0].body {
             assert_eq!(stmts.len(), 3);
-            if let Stmt::Assign { name, value } = &stmts[1] {
-                assert_eq!(name, "x");
+            if let Stmt::Assign { target, value } = &stmts[1] {
+                assert!(matches!(target, Expr::Variable(name) if name == "x"));
                 assert!(matches!(value, Expr::Number(10)));
             } else {
                 panic!("Expected Assign statement");
@@ -753,12 +800,11 @@ mod tests {
         if let Stmt::Block(stmts) = &program.functions[0].body
             && let Stmt::Return(expr) = &stmts[0]
         {
-            if let Expr::BinaryOp { left, op, right } = expr {
-                assert_eq!(*op, BinaryOp::Sub);
-                assert!(matches!(**left, Expr::Number(0)));
-                assert!(matches!(**right, Expr::Number(5)));
+            if let Expr::UnaryOp { op, expr } = expr {
+                assert_eq!(*op, UnaryOp::Neg);
+                assert!(matches!(**expr, Expr::Number(5)));
             } else {
-                panic!("Expected binary op for unary minus");
+                panic!("Expected UnaryOp for unary minus");
             }
         }
     }

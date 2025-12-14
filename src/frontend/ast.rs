@@ -23,17 +23,25 @@ pub enum Expr {
         name: String,
         args: Vec<Expr>,
     },
+    ArrayLiteral {
+        elements: Vec<Expr>,
+    },
+    ArrayIndex {
+        array: Box<Expr>,
+        index: Box<Expr>,
+    },
 }
 
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Let {
         name: String,
+        mutable: bool,
         ty: BuiltinType,
         value: Expr,
     },
     Assign {
-        name: String,
+        target: Expr,
         value: Expr,
     },
     Expr(Expr),

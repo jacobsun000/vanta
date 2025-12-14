@@ -207,7 +207,7 @@ impl<'a> RiscvBackend<'a> {
                 dst,
                 lhs,
                 rhs,
-            } => (op, *ty, dst, lhs, rhs),
+            } => (op, ty.clone(), dst, lhs, rhs),
             _ => unreachable!(),
         };
         let dst_vr = *dst;
@@ -353,10 +353,12 @@ impl<'a> RiscvBackend<'a> {
                             (IntWidth::W32, Signedness::Signed) => "lw",
                             (IntWidth::W32, Signedness::Unsigned) => "lwu",
                             (IntWidth::W64, _) => "ld",
+                            _ => panic!("Unsupported integer width/signedness combination for load"),
                         },
                         BuiltinType::Bool => "lbu",
                         BuiltinType::Char => "lwu",
-                        _ => panic!("Typed load for non-integer types not supported"),
+                        BuiltinType::Array { .. } => "ld", // Load the array base address
+                        _ => panic!("Typed load for unsupported type"),
                     };
                     self.asm
                         .emit(&format!("  {} {}, 0({})", inst, dst_pr, addr_pr));
@@ -393,7 +395,9 @@ impl<'a> RiscvBackend<'a> {
                             width: IntWidth::W64,
                             ..
                         } => "sd",
-                        _ => panic!("Typed store for non-integer types not supported"),
+                        BuiltinType::Char => "sw",
+                        BuiltinType::Array { .. } => "sd", // Store the array base address
+                        _ => panic!("Typed store for unsupported type"),
                     };
                     self.asm
                         .emit(&format!("  {} {}, 0({})", inst, src_pr, addr_pr));

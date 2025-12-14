@@ -27,13 +27,14 @@ pub enum Signedness {
     Unsigned,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum BuiltinType {
     Bool,
     Int { width: IntWidth, signed: Signedness },
     F32,
     F64,
     Char,
+    Array { base_type: Box<BuiltinType>, size: usize },
 }
 
 impl BuiltinType {
@@ -52,6 +53,7 @@ impl BuiltinType {
             BuiltinType::F32 => 4,
             BuiltinType::F64 => 8,
             BuiltinType::Char => 4, // Unicode scalar value
+            BuiltinType::Array { base_type, size } => base_type.size_in_bytes() * size,
         }
     }
 }
@@ -115,6 +117,7 @@ impl std::fmt::Display for BuiltinType {
             BuiltinType::F32 => write!(f, "f32"),
             BuiltinType::F64 => write!(f, "f64"),
             BuiltinType::Char => write!(f, "char"),
+            BuiltinType::Array { base_type, size } => write!(f, "[{}; {}]", base_type, size),
         }
     }
 }

@@ -11,7 +11,7 @@ struct FunctionSig {
     ret: BuiltinType,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum ExprTy {
     Concrete(BuiltinType),
     IntLiteral,
@@ -54,15 +54,15 @@ impl<'a> TypeChecker<'a> {
             if self.functions.contains_key(&func.name) {
                 panic!("Duplicate function '{}'", func.name);
             }
-            self.ensure_supported_type(func.return_type);
+            self.ensure_supported_type(func.return_type.clone());
             for param in &func.params {
-                self.ensure_supported_type(param.ty);
+                self.ensure_supported_type(param.ty.clone());
             }
             self.functions.insert(
                 func.name.clone(),
                 FunctionSig {
-                    params: func.params.iter().map(|p| p.ty).collect(),
-                    ret: func.return_type,
+                    params: func.params.iter().map(|p| p.ty.clone()).collect(),
+                    ret: func.return_type.clone(),
                 },
             );
         }
@@ -71,24 +71,32 @@ impl<'a> TypeChecker<'a> {
     fn check_function(&mut self, func: &Function) {
         self.scopes.push(HashMap::new());
         for Param { name, ty } in &func.params {
-            self.insert_var(name, *ty);
+            self.insert_var(name, ty.clone());
         }
-        self.check_stmt(&func.body, func.return_type);
+        self.check_stmt(&func.body, func.return_type.clone());
         self.scopes.pop();
     }
 
     fn check_stmt(&mut self, stmt: &Stmt, ret_ty: BuiltinType) {
         match stmt {
-            Stmt::Let { name, ty, value } => {
-                self.ensure_supported_type(*ty);
-                let expr_ty = self.check_expr(value, Some(*ty));
-                self.expect_type(expr_ty, *ty);
-                self.insert_var(name, *ty);
+            Stmt::Let { name, ty, value, mutable } => {
+                self.ensure_supported_type(ty.clone());
+                let expr_ty = self.check_expr(value, Some(ty.clone()));
+                self.expect_type(expr_ty, ty.clone());
+                self.insert_var(name, ty.clone());
             }
-            Stmt::Assign { name, value } => {
-                let var_ty = self.lookup_var(name);
-                let expr_ty = self.check_expr(value, Some(var_ty));
-                self.expect_type(expr_ty, var_ty);
+            Stmt::Assign { target, value } => {
+                let target_ty_exprty = self.check_expr(target, None);
+                let target_ty = target_ty_exprty.concrete();
+                
+                // Ensure target is an L-value
+                match target {
+                    Expr::Variable(_) | Expr::ArrayIndex { .. } => {}
+                    _ => panic!("Invalid assignment target: {:?}", target),
+                }
+
+                let expr_ty = self.check_expr(value, Some(target_ty.clone()));
+                self.expect_type(expr_ty, target_ty);
             }
             Stmt::Expr(expr) => {
                 self.check_expr(expr, None);
@@ -101,11 +109,11 @@ impl<'a> TypeChecker<'a> {
                 let cond_ty = self.check_expr(cond, Some(BuiltinType::Bool));
                 self.expect_type(cond_ty, BuiltinType::Bool);
                 self.push_scope();
-                self.check_stmt(then_body, ret_ty);
+                self.check_stmt(then_body, ret_ty.clone());
                 self.pop_scope();
                 if let Some(else_b) = else_body {
                     self.push_scope();
-                    self.check_stmt(else_b, ret_ty);
+                    self.check_stmt(else_b, ret_ty.clone());
                     self.pop_scope();
                 }
             }
@@ -113,7 +121,7 @@ impl<'a> TypeChecker<'a> {
                 let (start_ty, end_ty) = match range {
                     Expr::Range { start, end } => {
                         let start_ty = self.check_expr(start, None);
-                        let end_ty = self.check_expr(end, Some(start_ty.concrete()));
+                        let end_ty = self.check_expr(end, Some(start_ty.clone().concrete()));
                         (start_ty, end_ty)
                     }
                     _ => panic!("For loop range must be '..' expression"),
@@ -137,13 +145,13 @@ impl<'a> TypeChecker<'a> {
             }
             Stmt::Break | Stmt::Continue => {}
             Stmt::Return(expr) => {
-                let ty = self.check_expr(expr, Some(ret_ty));
-                self.expect_type(ty, ret_ty);
+                let ty = self.check_expr(expr, Some(ret_ty.clone()));
+                self.expect_type(ty, ret_ty.clone());
             }
             Stmt::Block(stmts) => {
                 self.push_scope();
                 for s in stmts {
-                    self.check_stmt(s, ret_ty);
+                    self.check_stmt(s, ret_ty.clone());
                 }
                 self.pop_scope();
             }
@@ -179,11 +187,42 @@ impl<'a> TypeChecker<'a> {
                     );
                 }
                 for (idx, arg) in args.iter().enumerate() {
-                    let expected_ty = sig.params[idx];
-                    let arg_ty = self.check_expr(arg, Some(expected_ty));
+                    let expected_ty = sig.params[idx].clone();
+                    let arg_ty = self.check_expr(arg, Some(expected_ty.clone()));
                     self.expect_type(arg_ty, expected_ty);
                 }
-                ExprTy::Concrete(sig.ret)
+                ExprTy::Concrete(sig.ret.clone())
+            }
+            Expr::ArrayLiteral { elements } => {
+                if elements.is_empty() {
+                    // TODO: Handle empty array literals, possibly infer from context
+                    panic!("Empty array literals are not yet supported");
+                }
+
+                let first_elem_ty = self.check_expr(&elements[0], None).concrete();
+                
+                for element in elements.iter().skip(1) {
+                    let elem_ty = self.check_expr(element, Some(first_elem_ty.clone())).concrete();
+                    self.expect_type(ExprTy::Concrete(elem_ty), first_elem_ty.clone());
+                }
+
+                ExprTy::Concrete(BuiltinType::Array { base_type: Box::new(first_elem_ty.clone()), size: elements.len() })
+            }
+            Expr::ArrayIndex { array, index } => {
+                let array_ty = self.check_expr(array, None).concrete();
+                let index_ty = self.check_expr(index, None).concrete();
+
+                let base_type = if let BuiltinType::Array { base_type, .. } = array_ty {
+                    *base_type
+                } else {
+                    panic!("Attempted to index a non-array type: {:?}", array_ty);
+                };
+
+                if !index_ty.clone().is_integer() {
+                    panic!("Array index must be an integer, found {:?}", index_ty);
+                }
+
+                ExprTy::Concrete(base_type)
             }
         }
     }
@@ -197,7 +236,7 @@ impl<'a> TypeChecker<'a> {
         match op {
             UnaryOp::Neg => {
                 let ty = self.check_expr(expr, expected);
-                match ty.concrete() {
+                match ty.clone().concrete() {
                     BuiltinType::Int { .. } | BuiltinType::F32 | BuiltinType::F64 => ty,
                     _ => panic!("Unary negation only supported for numeric types"),
                 }
@@ -209,7 +248,7 @@ impl<'a> TypeChecker<'a> {
             }
             UnaryOp::BitNot => {
                 let ty = self.check_expr(expr, expected);
-                if !matches!(ty.concrete(), BuiltinType::Int { .. }) {
+                if !matches!(ty.clone().concrete(), BuiltinType::Int { .. }) {
                     panic!("Bitwise not only supported for integers");
                 }
                 ty
@@ -240,13 +279,13 @@ impl<'a> TypeChecker<'a> {
              if !matches!(rhs_ty.concrete(), BuiltinType::Int { .. }) {
                  panic!("Shift amount must be an integer");
              }
-             if !matches!(lhs_ty.concrete(), BuiltinType::Int { .. }) {
+             if !matches!(lhs_ty.clone().concrete(), BuiltinType::Int { .. }) {
                  panic!("Shift target must be an integer");
              }
              return lhs_ty;
         }
 
-        let rhs_ty = self.check_expr(right, Some(lhs_ty.concrete()));
+        let rhs_ty = self.check_expr(right, Some(lhs_ty.clone().concrete()));
         let lhs_concrete = lhs_ty.concrete();
         let rhs_concrete = rhs_ty.concrete();
 
@@ -275,7 +314,7 @@ impl<'a> TypeChecker<'a> {
                 ExprTy::Concrete(BuiltinType::Bool)
             }
             BinaryOp::Eq | BinaryOp::Ne => {
-                self.expect_type(ExprTy::Concrete(lhs_concrete), rhs_concrete);
+                self.expect_type(ExprTy::Concrete(lhs_concrete.clone()), rhs_concrete);
                 self.ensure_op_supported(lhs_concrete, op);
                 ExprTy::Concrete(BuiltinType::Bool)
             }
@@ -285,7 +324,7 @@ impl<'a> TypeChecker<'a> {
 
     fn unify_numeric(&self, lhs: BuiltinType, rhs: BuiltinType, op: BinaryOp) -> BuiltinType {
         if lhs == rhs {
-            self.ensure_op_supported(lhs, op);
+            self.ensure_op_supported(lhs.clone(), op);
             return lhs;
         }
         if matches!(lhs, BuiltinType::Int { .. }) && matches!(rhs, BuiltinType::Int { .. }) {
@@ -353,7 +392,7 @@ impl<'a> TypeChecker<'a> {
     fn lookup_var(&self, name: &str) -> BuiltinType {
         for scope in self.scopes.iter().rev() {
             if let Some(ty) = scope.get(name) {
-                return *ty;
+                return ty.clone();
             }
         }
         panic!("Undefined variable '{}'", name);

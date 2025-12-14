@@ -148,18 +148,41 @@ impl PlatformSpec {
     }
 
     pub fn supports_type(&self, ty: &BuiltinType) -> bool {
-        self.type_support.contains_key(ty)
+        match ty {
+            BuiltinType::Array { base_type, .. } => self.supports_type(base_type),
+            _ => self.type_support.contains_key(ty),
+        }
     }
 
     pub fn supports_binary_op(&self, ty: &BuiltinType, op: BinaryOp) -> bool {
-        self.type_support
-            .get(ty)
-            .map(|ts| ts.supports_binop(op))
-            .unwrap_or(false)
+        match ty {
+            BuiltinType::Array { base_type, .. } => {
+                // Arrays can be compared for equality (pointer comparison)
+                matches!(op, BinaryOp::Eq | BinaryOp::Ne)
+            },
+            _ => self.type_support
+                        .get(ty)
+                        .map(|ts| ts.supports_binop(op))
+                        .unwrap_or(false)
+        }
     }
 
     pub fn type_support(&self, ty: &BuiltinType) -> Option<&TypeSupport> {
         self.type_support.get(ty)
+    }
+
+    pub fn word_type(&self) -> BuiltinType {
+        BuiltinType::Int {
+            width: IntWidth::W64, // Assuming RISC-V 64-bit
+            signed: Signedness::Unsigned,
+        }
+    }
+
+    pub fn word_type_signed(&self) -> BuiltinType {
+        BuiltinType::Int {
+            width: IntWidth::W64, // Assuming RISC-V 64-bit
+            signed: Signedness::Signed,
+        }
     }
 }
 

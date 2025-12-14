@@ -11,6 +11,7 @@ pub enum Token {
     Return,
     Continue,
     Break,
+    Mut,
 
     // Identifiers and literals
     Ident(String),
@@ -39,6 +40,8 @@ pub enum Token {
     LBrace, // {
     RBrace, // }
     Comma,  // ,
+    LBracket, // [
+    RBracket, // ]
 
     // Logical
     And,    // &&
@@ -94,6 +97,8 @@ impl Lexer {
             ')' => Token::RParen,
             '{' => Token::LBrace,
             '}' => Token::RBrace,
+            '[' => Token::LBracket,
+            ']' => Token::RBracket,
             '+' => Token::Add,
             '*' => Token::Mul,
             '/' => {
@@ -131,6 +136,7 @@ impl Lexer {
                 match ident.as_str() {
                     "fn" => Token::Fn,
                     "let" => Token::Let,
+                    "mut" => Token::Mut,
                     "if" => Token::If,
                     "else" => Token::Else,
                     "for" => Token::For,
@@ -143,10 +149,28 @@ impl Lexer {
                 }
             }
             c if c.is_ascii_digit() => {
-                let mut number = String::new();
-                number.push(c);
-                number.push_str(&self.consume_while(|ch| ch.is_ascii_digit()));
-                Token::Integer(number.parse().unwrap())
+                let mut number_str = String::new();
+                number_str.push(c);
+
+                // Check for binary literal (0b prefix)
+                if c == '0' && self.peek() == Some('b') {
+                    self.advance(); // consume 'b'
+                    number_str.clear(); // Clear '0'
+                    number_str.push_str(&self.consume_while(|ch| ch == '0' || ch == '1'));
+                    Token::Integer(i32::from_str_radix(&number_str, 2).unwrap())
+                }
+                // Check for hexadecimal literal (0x prefix)
+                else if c == '0' && self.peek() == Some('x') {
+                    self.advance(); // consume 'x'
+                    number_str.clear(); // Clear '0'
+                    number_str.push_str(&self.consume_while(|ch| ch.is_ascii_hexdigit()));
+                    Token::Integer(i32::from_str_radix(&number_str, 16).unwrap())
+                }
+                // Otherwise, parse as decimal
+                else {
+                    number_str.push_str(&self.consume_while(|ch| ch.is_ascii_digit()));
+                    Token::Integer(number_str.parse().unwrap())
+                }
             }
             _ => panic!("Unexpected character: {:?}", cur_char),
         }

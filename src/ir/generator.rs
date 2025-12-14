@@ -10,7 +10,7 @@ struct LoopContext {
     continue_label: ir::Label,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct VarInfo {
     addr: ir::Reg,
     ty: BuiltinType,
@@ -37,7 +37,7 @@ impl<'a> Generator<'a> {
             .map(|f| {
                 (
                     f.name.clone(),
-                    (f.params.iter().map(|p| p.ty).collect(), f.return_type),
+                    (f.params.iter().map(|p| p.ty.clone()).collect(), f.return_type.clone()),
                 )
             })
             .collect();
@@ -63,7 +63,7 @@ impl<'a> Generator<'a> {
             loop_stack: Vec::new(),
             ir: &mut ir,
             _platform: platform,
-            ret_ty: func.return_type,
+            ret_ty: func.return_type.clone(),
             fn_sigs: fn_sigs.clone(),
         };
         generator.init_params(&func.params);
@@ -104,24 +104,24 @@ impl<'a> Generator<'a> {
             self.emit(ir::Instr::Param {
                 idx,
                 dst: src_reg,
-                ty: param.ty,
+                ty: param.ty.clone(),
             });
             let addr_reg = self.new_reg();
             self.emit(ir::Instr::Alloc {
                 dst: addr_reg,
-                size: param.ty.size_in_bytes(),
+                size: param.ty.clone().size_in_bytes(),
             });
             self.symbols.insert(
                 param.name.clone(),
                 VarInfo {
                     addr: addr_reg,
-                    ty: param.ty,
+                    ty: param.ty.clone(),
                 },
             );
             self.emit(ir::Instr::Store {
                 src: ir::Operand::Reg(src_reg),
                 addr: addr_reg,
-                ty: param.ty,
+                ty: param.ty.clone(),
             });
         }
     }
@@ -131,42 +131,83 @@ impl<'a> Generator<'a> {
             ast::Stmt::Expr(expr) => {
                 self.gen_expr(expr, None);
             }
-            ast::Stmt::Let { name, ty, value } => {
-                let (init_val, val_ty) = self.gen_expr(value, Some(*ty));
-                assert_eq!(val_ty, *ty, "Type mismatch during codegen");
+            ast::Stmt::Let { name, ty, value, mutable } => {
+                let (init_val, val_ty) = self.gen_expr(value, Some(ty.clone()));
+                assert_eq!(val_ty, ty.clone(), "Type mismatch during codegen");
                 let addr_reg = self.new_reg();
                 self.emit(ir::Instr::Alloc {
                     dst: addr_reg,
-                    size: ty.size_in_bytes(),
+                    size: ty.clone().size_in_bytes(),
                 });
                 self.symbols.insert(
                     name.clone(),
                     VarInfo {
                         addr: addr_reg,
-                        ty: *ty,
+                        ty: ty.clone(),
                     },
                 );
                 self.emit(ir::Instr::Store {
                     src: init_val,
                     addr: addr_reg,
-                    ty: *ty,
+                    ty: ty.clone(),
                 });
             }
-            ast::Stmt::Assign { name, value } => {
-                let var = *self
-                    .symbols
-                    .get(name)
-                    .unwrap_or_else(|| panic!("Undefined variable {}", name));
-                let (val, ty) = self.gen_expr(value, Some(var.ty));
-                assert_eq!(ty, var.ty, "Type mismatch during codegen");
+            ast::Stmt::Assign { target, value } => {
+                let (target_addr_op, target_ty) = match target {
+                    ast::Expr::Variable(name) => {
+                        let var = self
+                            .symbols
+                            .get(name)
+                            .unwrap_or_else(|| panic!("Undefined variable {}", name))
+                            .clone();
+                        (ir::Operand::Reg(var.addr), var.ty)
+                    }
+                    ast::Expr::ArrayIndex { array, index } => {
+                        let (array_base_addr_op, array_ty) = self.gen_expr(array, None);
+                        let (index_val_op, _) = self.gen_expr(index, Some(self._platform.word_type_signed())); // Index is i32 or word_type_signed
+
+                        let base_type = if let BuiltinType::Array { base_type, .. } = array_ty {
+                            *base_type
+                        } else {
+                            panic!("Attempted to index a non-array type");
+                        };
+
+                        let elem_size = base_type.clone().size_in_bytes();
+
+                        let offset_reg = self.new_reg();
+                        // Calculate offset: index_val * elem_size
+                        self.emit(ir::Instr::BinaryOp {
+                            op: BinaryOp::Mul,
+                            ty: self._platform.word_type(), // Offset calculation should be done with appropriate width
+                            dst: offset_reg,
+                            lhs: index_val_op,
+                            rhs: ir::Operand::Imm(elem_size as i32),
+                        });
+
+                        let elem_addr_reg = self.new_reg();
+                        // Calculate element address: array_base_addr + offset_reg
+                        self.emit(ir::Instr::BinaryOp {
+                            op: BinaryOp::Add,
+                            ty: self._platform.word_type(), // Addresses are usize
+                            dst: elem_addr_reg,
+                            lhs: array_base_addr_op,
+                            rhs: ir::Operand::Reg(offset_reg),
+                        });
+                        (ir::Operand::Reg(elem_addr_reg), base_type)
+                    }
+                    _ => panic!("Invalid assignment target: {:?}", target),
+                };
+
+                let (val_to_store, val_ty) = self.gen_expr(value, Some(target_ty.clone()));
+                assert_eq!(val_ty, target_ty, "Type mismatch during codegen");
                 self.emit(ir::Instr::Store {
-                    src: val,
-                    addr: var.addr,
-                    ty: var.ty,
+                    src: val_to_store,
+                    addr: if let ir::Operand::Reg(reg) = target_addr_op { reg } else { panic!("Expected register for address") },
+                    ty: target_ty,
                 });
             }
             ast::Stmt::Return(expr) => {
-                let (val, _) = self.gen_expr(expr, Some(self.ret_ty));
+                let (val, _) = self.gen_expr(expr, Some(self.ret_ty.clone()));
                 self.emit(ir::Instr::Ret(Some(val)));
             }
             ast::Stmt::If {
@@ -216,6 +257,7 @@ impl<'a> Generator<'a> {
                     } else {
                         panic!("Iterator must be a variable");
                     },
+                    mutable: false, // Internal generated variable
                     ty: BuiltinType::Int {
                         width: IntWidth::W32,
                         signed: Signedness::Signed,
@@ -250,6 +292,7 @@ impl<'a> Generator<'a> {
                 };
                 self.gen_stmt(&ast::Stmt::Let {
                     name: iter_ident,
+                    mutable: false, // Internal generated variable
                     ty: BuiltinType::Int {
                         width: IntWidth::W32,
                         signed: Signedness::Signed,
@@ -318,15 +361,16 @@ impl<'a> Generator<'a> {
                 (ir::Operand::Imm(*n), ty)
             }
             ast::Expr::Variable(name) => {
-                let var = *self
+                let var = self
                     .symbols
                     .get(name)
-                    .unwrap_or_else(|| panic!("Undefined variable {}", name));
+                    .unwrap_or_else(|| panic!("Undefined variable {}", name))
+                    .clone();
                 let val_reg = self.new_reg();
                 self.emit(ir::Instr::Load {
                     dst: val_reg,
                     addr: var.addr,
-                    ty: var.ty,
+                    ty: var.ty.clone(),
                 });
                 (ir::Operand::Reg(val_reg), var.ty)
             }
@@ -443,7 +487,7 @@ impl<'a> Generator<'a> {
                     _ => expected,
                 };
                 let (lhs, lhs_ty) = self.gen_expr(left, lhs_expected);
-                let (rhs, rhs_ty) = self.gen_expr(right, if matches!(op, BinaryOp::Shl | BinaryOp::Shr) { None } else { Some(lhs_ty) });
+                let (rhs, rhs_ty) = self.gen_expr(right, if matches!(op, BinaryOp::Shl | BinaryOp::Shr) { None } else { Some(lhs_ty.clone()) });
                 
                 // For shift ops, types don't need to match
                 if !matches!(op, BinaryOp::Shl | BinaryOp::Shr) {
@@ -458,7 +502,7 @@ impl<'a> Generator<'a> {
                     | BinaryOp::Ge
                     | BinaryOp::Eq
                     | BinaryOp::Ne => BuiltinType::Bool,
-                    _ => operand_ty,
+                    _ => operand_ty.clone(),
                 };
                 let dst = self.new_reg();
                 self.emit(ir::Instr::BinaryOp {
@@ -478,7 +522,7 @@ impl<'a> Generator<'a> {
                  let dst = self.new_reg();
                  self.emit(ir::Instr::UnaryOp {
                      op: *op,
-                     ty: operand_ty,
+                     ty: operand_ty.clone(),
                      dst,
                      src: operand,
                  });
@@ -493,8 +537,8 @@ impl<'a> Generator<'a> {
                     .clone();
                 let mut ir_args = Vec::new();
                 for (idx, arg) in args.iter().enumerate() {
-                    let expected_arg_ty = sig.0[idx];
-                    let (op, arg_ty) = self.gen_expr(arg, Some(expected_arg_ty));
+                    let expected_arg_ty = sig.0[idx].clone();
+                    let (op, arg_ty) = self.gen_expr(arg, Some(expected_arg_ty.clone()));
                     assert_eq!(arg_ty, expected_arg_ty, "Call argument type mismatch");
                     ir_args.push(op);
                 }
@@ -503,9 +547,88 @@ impl<'a> Generator<'a> {
                     name: name.clone(),
                     args: ir_args,
                     dst: Some(dst),
-                    ret_ty: Some(sig.1),
+                    ret_ty: Some(sig.1.clone()),
                 });
                 (ir::Operand::Reg(dst), sig.1)
+            }
+            ast::Expr::ArrayLiteral { elements } => {
+                let mut element_operands_and_types = Vec::new();
+                for element in elements {
+                    // Type checker guarantees all elements are of the same type and not empty
+                    element_operands_and_types.push(self.gen_expr(element, None));
+                }
+
+                let (_first_elem_operand, first_elem_type_cloned) = element_operands_and_types[0].clone();
+
+                let array_type = BuiltinType::Array {
+                    base_type: Box::new(first_elem_type_cloned.clone()),
+                    size: element_operands_and_types.len(),
+                };
+
+                let array_addr_reg = self.new_reg();
+                self.emit(ir::Instr::Alloc {
+                    dst: array_addr_reg,
+                    size: array_type.clone().size_in_bytes(),
+                });
+
+                for (idx, (elem_val, elem_ty)) in element_operands_and_types.into_iter().enumerate() {
+                    // Calculate address of element: array_addr + idx * element_size
+                    let offset = (idx * first_elem_type_cloned.clone().size_in_bytes()) as i32;
+                    let elem_addr_reg = self.new_reg();
+                    self.emit(ir::Instr::BinaryOp {
+                        op: BinaryOp::Add,
+                        ty: self._platform.word_type(), // Addresses are usize
+                        dst: elem_addr_reg,
+                        lhs: ir::Operand::Reg(array_addr_reg),
+                        rhs: ir::Operand::Imm(offset),
+                    });
+                    self.emit(ir::Instr::Store {
+                        src: elem_val,
+                        addr: elem_addr_reg,
+                        ty: elem_ty,
+                    });
+                }
+                (ir::Operand::Reg(array_addr_reg), array_type.clone())
+            }
+            ast::Expr::ArrayIndex { array, index } => {
+                let (array_base_addr_op, array_ty) = self.gen_expr(array, None);
+                let (index_val_op, _) = self.gen_expr(index, Some(self._platform.word_type_signed())); // Index is i32 or word_type_signed
+
+                let base_type = if let BuiltinType::Array { base_type, .. } = array_ty {
+                    *base_type
+                } else {
+                    panic!("Attempted to index a non-array type");
+                };
+
+                let elem_size = base_type.clone().size_in_bytes();
+
+                let offset_reg = self.new_reg();
+                // Calculate offset: index_val * elem_size
+                self.emit(ir::Instr::BinaryOp {
+                    op: BinaryOp::Mul,
+                    ty: self._platform.word_type(), // Offset calculation should be done with appropriate width
+                    dst: offset_reg,
+                    lhs: index_val_op,
+                    rhs: ir::Operand::Imm(elem_size as i32),
+                });
+
+                let elem_addr_reg = self.new_reg();
+                // Calculate element address: array_base_addr + offset_reg
+                self.emit(ir::Instr::BinaryOp {
+                    op: BinaryOp::Add,
+                    ty: self._platform.word_type(), // Addresses are usize
+                    dst: elem_addr_reg,
+                    lhs: array_base_addr_op,
+                    rhs: ir::Operand::Reg(offset_reg),
+                });
+
+                let elem_val_reg = self.new_reg();
+                self.emit(ir::Instr::Load {
+                    dst: elem_val_reg,
+                    addr: elem_addr_reg,
+                    ty: base_type.clone(),
+                });
+                (ir::Operand::Reg(elem_val_reg), base_type)
             }
         }
     }
